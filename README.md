@@ -26,9 +26,10 @@ Then put your PDFs in `input/pdfs/` and your keywords in `input/keywords.txt`.
 ```
 
 Open <http://127.0.0.1:8000>, drop in your PDFs, type the keywords, press
-**Extract keywords**. Results show per document: page, keyword, score, the text
+**Find keywords**. Results show per document: page, keyword, score, the text
 found and a context window. No build step, no front-end dependencies: the page
-is one HTML file and the server uses only the Python standard library.
+is plain HTML, CSS and JavaScript, with light and dark themes, and the server
+uses only the Python standard library.
 
 ```bash
 .venv/Scripts/python.exe run_web.py --port 8080 --open
@@ -44,7 +45,7 @@ The web UI starts in **AI Mode**. It finds the places where your keywords are
 used as contract terms. **Manual Mode** shows every keyword hit with no AI; you
 can switch between them at any time, and switching sends nothing.
 
-1. Add the contract PDF, type keywords and press **Extract keywords**. This
+1. Add the contract PDF, type keywords and press **Find keywords**. This
    happens on your computer.
 2. The page shows how many clauses contain your keywords and the estimated
    requests, tokens and time. Nothing has been sent yet.

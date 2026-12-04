@@ -1,7 +1,6 @@
 "use strict";
 
-// AI Mode. Uses $, escapeHtml, renderResults and lastReport from the page,
-// and api, csvCell, saveCsv and problemText from ai.js.
+// AI Mode. Uses the helpers in app.js, and api, saveCsv and problemText from ai.js.
 
 const TYPE_NAMES = {
   OBLIGATION: "Obligation", RIGHT: "Right", PROHIBITION: "Prohibition",
@@ -9,23 +8,28 @@ const TYPE_NAMES = {
   LIABILITY: "Liability", OTHER: "Other term",
 };
 const VERDICT_NAMES = {
-  CONTRACT_TERM: "Contract term", UNCERTAIN: "Uncertain, please check",
-  PASSING_MENTION: "Passing mention", NOT_ANALYSED: "Not yet analysed",
+  CONTRACT_TERM: "Contract term", UNCERTAIN: "Please check",
+  PASSING_MENTION: "Passing mention", NOT_ANALYSED: "Not checked yet",
+  contents: "Contents line", heading: "Heading",
 };
 const REASONS = [
-  ["PASSING_MENTION", "Passing mention (AI)"],
-  ["contents", "Table of contents (rule)"],
-  ["heading", "Heading (rule)"],
+  ["PASSING_MENTION", "Passing mentions, according to the AI"],
+  ["contents", "Table of contents"],
+  ["heading", "Headings"],
   ["moved", "Set aside by you"],
 ];
+const TABS = [["results", "Contract terms"], ["aside", "Set aside"], ["pending", "Not checked"]];
+const MODE_HELP = {
+  ai: "Shows where your keywords are used as contract terms.",
+  manual: "Shows every keyword hit. No AI is used.",
+};
 
 const con = {};
 
 function clearContract(runId) {
   Object.assign(con, {
     runId, plan: null, loading: false, verdicts: {}, analysed: false, jobId: null, busy: false,
-    moved: new Map(), keyword: null, type: null,
-    open: { results: true, aside: false, pending: false },
+    moved: new Map(), keyword: null, type: null, tab: "results", lastRun: "",
   });
 }
 clearContract(null);
@@ -40,21 +44,30 @@ function contractStatus(text, isError) {
   status.className = "status" + (isError ? " error" : "");
 }
 
+function showProblems(text) {
+  $("problems").hidden = !text;
+  $("problemList").textContent = text;
+}
+
 function contractReset(report) {
   if (con.jobId) api("/api/cancel", { job_id: con.jobId }).catch(() => {});
   clearContract(report.run_id);
   contractStatus("");
+  showProblems("");
   $("bar").hidden = true;
   updatePanel();
 }
 
 // Show the panels for the chosen mode. Switching never sends anything.
 function applyMode() {
-  const aiMode = currentMode() === "ai";
+  const mode = currentMode();
   const hits = lastReport && (lastReport.totals || {}).matches;
-  $("contractPanel").hidden = !(aiMode && lastReport);
-  $("aiPanel").hidden = !(!aiMode && hits);
-  if (aiMode && lastReport && !con.plan) loadPlan();
+  $("modeHelp").textContent = MODE_HELP[mode];
+  document.querySelectorAll("#modeSwitch button").forEach((button) =>
+    button.classList.toggle("on", button.dataset.mode === mode));
+  $("contractPanel").hidden = !(mode === "ai" && lastReport);
+  $("aiPanel").hidden = !(mode === "manual" && hits);
+  if (mode === "ai" && lastReport && !con.plan) loadPlan();
   renderResults();
 }
 
@@ -66,6 +79,7 @@ async function loadPlan() {
     const plan = await api("/api/contract/plan", { run_id: runId });
     if (runId !== con.runId) return;
     con.plan = plan;
+    if (!plan.clauses.some((clause) => !clause.rule)) con.tab = "aside";
     updatePanel();
     if (currentMode() === "ai") renderResults();
   } catch (error) {
@@ -77,7 +91,7 @@ async function loadPlan() {
 
 function duration(seconds) {
   if (seconds < 60) return "under a minute";
-  return "about " + Math.round(seconds / 60) + " minute(s)";
+  return "about " + plural(Math.round(seconds / 60), "minute");
 }
 
 function pendingIds() {
@@ -86,46 +100,72 @@ function pendingIds() {
     .map((clause) => clause.id);
 }
 
+// The headline says where things stand; the button says what happens next.
 function updatePanel() {
   const plan = con.plan;
   const button = $("analyse");
-  button.disabled = con.busy || !plan;
   $("stop").hidden = !con.busy;
+  button.disabled = !plan;
   $("contractNote").hidden = true;
+  $("technical").textContent = "";
   if (!plan) {
-    $("estimate").textContent = "";
+    button.hidden = false;
+    $("estimate").textContent = "Reading the clauses…";
+    $("estimateSub").textContent = "";
     return;
   }
-  $("contractProviders").textContent = plan.providers.length
-    ? "Using: " + plan.providers.join(", then ")
-    : "No API key found yet. Add one to the .env file.";
 
   const cost = plan.estimate;
+  const candidates = plan.clauses.filter((clause) => !clause.rule).length;
   const pending = pendingIds().length;
-  button.hidden = !pending;
+  button.hidden = con.busy || !pending;
   button.textContent = con.analysed
-    ? "Analyse the remaining " + pending
+    ? "Check the remaining " + pending
     : cost.to_analyse ? "Start analysis" : "Show saved results";
-  $("estimate").textContent = !cost.clauses
-    ? "No keyword was found, so there is nothing to analyse."
-    : cost.clauses + " clause(s) contain your keywords: " + cost.set_aside_by_rule +
-      " set aside by rules, " + cost.saved + " already saved, " + cost.to_analyse + " to analyse" +
-      (cost.to_analyse
-        ? " (about " + cost.requests + " request(s), " + cost.tokens.toLocaleString("en-US") +
-          " tokens, " + duration(cost.seconds) + ")."
-        : ". Nothing needs to be sent.");
+
+  let title;
+  let sub;
+  if (!plan.clauses.length) {
+    title = "No keyword found";
+    sub = "Try different words with Edit search.";
+  } else if (!candidates) {
+    title = "Nothing to analyse";
+    sub = "Your keywords appear only in headings or contents lines.";
+  } else if (con.busy) {
+    title = "Checking your clauses";
+    sub = "You can stop at any time. Finished work is kept.";
+  } else if (con.analysed) {
+    const terms = plan.clauses.filter((clause) => sectionOf(clause) === "results").length;
+    title = plural(terms, "clause") + " to read";
+    sub = (candidates - pending) + " of " + candidates + " checked" +
+      (pending ? ". " + pending + " still to check." : ".");
+  } else if (cost.to_analyse) {
+    title = plural(cost.to_analyse, "clause") + " to check";
+    sub = "Takes " + duration(cost.seconds) + ". Nothing is sent until you start." +
+      (cost.set_aside_by_rule ? " " + cost.set_aside_by_rule + " headings and contents lines are skipped." : "");
+  } else {
+    title = "Your results are saved";
+    sub = "These clauses were checked before, so nothing needs to be sent.";
+  }
+  if (!plan.providers.length) sub = "No API key found. Add one to the .env file to run an analysis.";
+  $("estimate").textContent = title;
+  $("estimateSub").textContent = sub;
+
+  $("technical").textContent =
+    (plan.providers.length ? "Service: " + plan.providers.join(", then ") + ". " : "") +
+    "Estimate: " + plural(cost.requests, "request") + ", " + cost.tokens.toLocaleString("en-US") +
+    " tokens. " + con.lastRun;
 
   const notes = [];
   if (cost.tokens > cost.tokens_per_day) {
-    notes.push("This is more than the daily allowance of about " +
-      cost.tokens_per_day.toLocaleString("en-US") + " tokens. The analysis will stop when it runs out. " +
-      "Finished clauses are saved: run the same PDF and keywords again later to continue.");
+    notes.push("This is more than one day's free allowance. The analysis will stop when it runs out. " +
+      "Run the same file and keywords later to continue.");
   }
   const unread = (lastReport.documents || []).filter((doc) => doc.error ||
     (doc.warnings || []).some((w) => w.includes("native text") || w.includes("stopped after")));
   if (unread.length) {
-    notes.push("Some pages or hits may be missing in: " +
-      unread.map((doc) => doc.file || doc.doc_id).join(", ") + ". Check the notes in Manual Mode.");
+    notes.push("Some pages or hits may be missing in " +
+      unread.map((doc) => doc.file || doc.doc_id).join(", ") + ". Switch to Manual to see the notes.");
   }
   $("contractNote").textContent = notes.join(" ");
   $("contractNote").hidden = !notes.length;
@@ -140,6 +180,7 @@ async function analyse() {
   con.busy = true;
   updatePanel();
   contractStatus("Starting…");
+  showProblems("");
   const bar = $("bar");
   bar.hidden = false;
   bar.value = 0;
@@ -156,8 +197,9 @@ async function analyse() {
         if (first === null) first = job.done;
         bar.value = job.done / job.total;
         const share = (job.total - job.done) / Math.max(1, job.total - first);
-        contractStatus("Analysed " + job.done + " of " + job.total + " clause(s), " +
-          duration(seconds * share) + " left" + (job.message ? " (" + job.message + ")" : ""));
+        const pausing = /pacing|waiting/.test(job.message);
+        contractStatus(job.done + " of " + job.total + " checked, " + duration(seconds * share) +
+          " left." + (pausing ? " Pausing to stay within the free limit." : ""));
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
       job = await api("/api/job?id=" + encodeURIComponent(job.job_id));
@@ -170,7 +212,7 @@ async function analyse() {
   } catch (error) {
     if (runId === con.runId) contractStatus(error.message || String(error), true);
   } finally {
-    // Panel, button and results are all updated together, here.
+    // Headline, button and results are all updated together, here.
     if (runId === con.runId) {
       con.busy = false;
       con.jobId = null;
@@ -187,15 +229,17 @@ function finishAnalysis(result) {
     if (verdict.verdict !== "NOT_ANALYSED" || !earlier) con.verdicts[id] = verdict;
   });
   con.analysed = true;
+  con.tab = "results";
   const all = Object.values(result.verdicts);
   const missed = all.filter((v) => v.verdict === "NOT_ANALYSED").length;
   const saved = all.filter((v) => v.cached).length;
+  con.lastRun = "Last run: " + plural(result.requests, "request") + ", " + saved + " answers reused.";
   contractStatus(
-    (result.stopped ? "Stopped. " : "") + (all.length - missed) + " of " + all.length +
-    " clause(s) analysed using " + result.requests + " request(s) this time, " + saved +
-    " from saved answers." + (missed ? " " + missed + " not yet analysed." : "") +
-    problemText(result), missed > 0 && !result.stopped);
-  if (missed) con.open.pending = true;
+    missed
+      ? (result.stopped ? "Stopped. " : "") + plural(missed, "clause") + " not checked yet. You can try them again."
+      : "",
+    missed > 0 && !result.stopped);
+  showProblems(problemText(result).trim());
 }
 
 async function refreshEstimate(runId) {
@@ -240,134 +284,150 @@ function marked(clause) {
   return html + escapeHtml(clause.text.slice(at));
 }
 
-function clauseCard(clause) {
+function clauseRow(clause) {
   const section = sectionOf(clause);
   const verdict = con.verdicts[clause.id];
   const status = statusOf(clause);
-  const card = document.createElement("div");
-  card.className = "clause";
+  const row = document.createElement("article");
+  row.className = "clause";
 
-  const where = [];
-  where.push('<span class="tag ' + status + '">' + (VERDICT_NAMES[status] ||
-    (status === "contents" ? "Table of contents" : "Heading")) + "</span>");
-  if (verdict && TYPE_NAMES[verdict.type]) where.push("<b>" + TYPE_NAMES[verdict.type] + "</b>");
-  if (verdict && verdict.binds) where.push("Binds: <b>" + escapeHtml(verdict.binds) + "</b>");
-  where.push("Page <b>" + clause.page + "</b>");
-  if (clause.number) where.push("Clause <b>" + escapeHtml(clause.number) + "</b>");
-  if (clause.heading) where.push(escapeHtml(clause.heading));
-  if ((lastReport.documents || []).length > 1) where.push(escapeHtml(fileName(clause.doc_id)));
-  where.push("Keyword: " + escapeHtml(keywordsOf(clause).join(", ")));
-  if (con.moved.has(clause.id)) where.push("moved by you");
-  card.innerHTML =
-    '<div class="where">' + where.map((part) => "<span>" + part + "</span>").join("") + "</div>" +
-    "<blockquote>" + marked(clause) + "</blockquote>" +
-    (verdict && verdict.summary ? '<p class="says">AI: ' + escapeHtml(verdict.summary) + "</p>" : "") +
-    (verdict && clause.trimmed ? '<p class="says">Long clause: the AI saw only parts of it.</p>' : "");
+  const type = verdict && TYPE_NAMES[verdict.type];
+  const meta = ['<span class="pill ' + status + '">' +
+    escapeHtml(status === "CONTRACT_TERM" && type ? type : VERDICT_NAMES[status]) + "</span>"];
+  if (verdict && verdict.binds) meta.push("<span>" + escapeHtml(verdict.binds) + "</span>");
+  if (clause.heading) meta.push("<span>" + escapeHtml(clause.heading) + "</span>");
+  if ((lastReport.documents || []).length > 1) {
+    meta.push("<span>" + escapeHtml(fileName(clause.doc_id)) + "</span>");
+  }
+  if (con.moved.has(clause.id)) meta.push("<span>Moved by you</span>");
 
+  // Long clauses start folded, unless that would hide the first keyword.
+  const long = clause.text.length > 380 && Math.min(...clause.hits.map((h) => h.start)) < 220;
+  row.innerHTML =
+    '<div class="rail"><strong>' + escapeHtml(clause.number || String(clause.page)) + "</strong><span>" +
+    (clause.number ? "page " + clause.page : "page") + "</span></div><div>" +
+    '<div class="meta">' + meta.join("") + "</div>" +
+    '<p class="wording' + (long ? " clamp" : "") + '">' + marked(clause) + "</p>" +
+    (long ? '<button type="button" class="more">Show full clause</button>' : "") +
+    (verdict && verdict.summary ? '<p class="says"><b>AI</b>' + escapeHtml(verdict.summary) + "</p>" : "") +
+    (verdict && clause.trimmed ? '<p class="says">The AI saw only parts of this long clause.</p>' : "") +
+    "</div>";
+
+  const more = row.querySelector(".more");
+  if (more) {
+    more.addEventListener("click", () => {
+      const folded = row.querySelector(".wording").classList.toggle("clamp");
+      more.textContent = folded ? "Show full clause" : "Show less";
+    });
+  }
   if (section !== "pending") {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "move";
+    button.className = "btn small move";
     button.textContent = con.moved.has(clause.id)
       ? "Undo move"
       : section === "aside" ? "Move to results" : "Set aside";
     button.addEventListener("click", () => {
       if (con.moved.has(clause.id)) con.moved.delete(clause.id);
       else con.moved.set(clause.id, section === "aside" ? "results" : "aside");
+      updatePanel();
       renderResults();
     });
-    card.querySelector(".where").appendChild(button);
+    row.querySelector(".meta").appendChild(button);
   }
-  return card;
-}
-
-function group(name, title, clauses) {
-  const box = document.createElement("details");
-  box.className = "group";
-  box.id = "group-" + name;
-  box.open = con.open[name];
-  box.innerHTML = "<summary>" + title + " (" + clauses.length + ")</summary>";
-  box.addEventListener("toggle", () => (con.open[name] = box.open));
-  if (name === "aside") {
-    REASONS.forEach(([reason, label]) => {
-      const some = clauses.filter((c) => (con.moved.has(c.id) ? "moved" : statusOf(c)) === reason);
-      if (!some.length) return;
-      const head = document.createElement("h4");
-      head.textContent = label + " (" + some.length + ")";
-      box.appendChild(head);
-      some.forEach((clause) => box.appendChild(clauseCard(clause)));
-    });
-  } else {
-    clauses.forEach((clause) => box.appendChild(clauseCard(clause)));
-  }
-  return box;
-}
-
-function chipRow(values, active, onPick) {
-  const row = document.createElement("div");
-  row.className = "chips";
-  values.forEach(([value, label, count]) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip" + (value === active ? " active" : "");
-    chip.innerHTML = "<b>" + escapeHtml(label) + "</b> " + count;
-    chip.addEventListener("click", () => onPick(value === active ? null : value));
-    row.appendChild(chip);
-  });
   return row;
 }
 
+function sheet(clauses, emptyText) {
+  const box = document.createElement("div");
+  box.className = "sheet";
+  if (!clauses.length) box.innerHTML = '<p class="sheet-note">' + escapeHtml(emptyText) + "</p>";
+  clauses.forEach((clause) => box.appendChild(clauseRow(clause)));
+  return box;
+}
+
 function renderContract(results) {
-  if (!con.plan) {
-    results.innerHTML = '<div class="summary">Finding clauses…</div>';
-    return;
-  }
+  if (!con.plan || !con.plan.clauses.length) return;
   const clauses = con.plan.clauses;
-  if (!clauses.length) return;
+  const nothingToCheck = !clauses.some((clause) => !clause.rule);
+  // Before an analysis there is only one thing to do, so show nothing else.
+  if (!con.analysed && !con.moved.size && !nothingToCheck) return;
 
-  const bar = document.createElement("div");
-  bar.className = "filters";
-  bar.innerHTML = "<span>" + (con.analysed
-    ? "Filter by keyword or type:"
-    : "Not analysed yet. Switch to Manual Mode to see every raw hit.") + "</span>";
-  const exportButton = document.createElement("button");
-  exportButton.type = "button";
-  exportButton.id = "exportClauses";
-  exportButton.textContent = "Export all clauses (CSV)";
-  exportButton.addEventListener("click", exportClauses);
-  bar.appendChild(exportButton);
-
-  const keywords = Array.from(new Set(clauses.flatMap(keywordsOf)));
-  const keywordRow = chipRow(
-    keywords.map((k) => [k, k, clauses.filter((c) => keywordsOf(c).includes(k)).length]),
-    con.keyword, (value) => { con.keyword = value; renderResults(); });
-  const typeOf = (c) => (con.verdicts[c.id] || {}).type;
-  const typeRow = chipRow(
-    Object.keys(TYPE_NAMES)
-      .map((t) => [t, TYPE_NAMES[t],
-        clauses.filter((c) => sectionOf(c) === "results" && typeOf(c) === t).length])
-      .filter((entry) => entry[2]),
-    con.type, (value) => { con.type = value; renderResults(); });
-  [keywordRow, typeRow].forEach((row) => {
-    row.style.flexBasis = "100%";
-    bar.appendChild(row);
-  });
-  results.appendChild(bar);
-
+  const typeOf = (clause) => (con.verdicts[clause.id] || {}).type;
   const shown = clauses.filter((c) => !con.keyword || keywordsOf(c).includes(con.keyword));
   const inSection = (name) => shown.filter((c) => sectionOf(c) === name);
-  if (con.analysed || con.moved.size) {
-    results.appendChild(group("results", "Contract terms and uncertain clauses",
-      inSection("results").filter((c) => !con.type || typeOf(c) === con.type)));
+  if (con.tab === "pending" && !clauses.some((c) => sectionOf(c) === "pending")) con.tab = "results";
+
+  const top = document.createElement("div");
+  top.className = "toolbar";
+  const tabs = document.createElement("div");
+  tabs.className = "segmented";
+  TABS.forEach(([name, label]) => {
+    if (name === "pending" && !clauses.some((c) => sectionOf(c) === "pending")) return;
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.id = "tab-" + name;
+    tab.className = con.tab === name ? "on" : "";
+    tab.innerHTML = label + "<b>" + inSection(name).length + "</b>";
+    tab.addEventListener("click", () => { con.tab = name; renderResults(); });
+    tabs.appendChild(tab);
+  });
+  const download = document.createElement("button");
+  download.type = "button";
+  download.className = "btn";
+  download.id = "exportClauses";
+  download.textContent = "Export CSV";
+  download.addEventListener("click", exportClauses);
+  top.append(tabs, download);
+  results.appendChild(top);
+
+  const filters = document.createElement("div");
+  filters.className = "toolbar sub";
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  Array.from(new Set(clauses.flatMap(keywordsOf))).forEach((word) => {
+    const count = clauses.filter((c) => sectionOf(c) === con.tab && keywordsOf(c).includes(word)).length;
+    chips.appendChild(chip(word, count, word === con.keyword, () => {
+      con.keyword = word === con.keyword ? null : word;
+      renderResults();
+    }));
+  });
+  filters.appendChild(chips);
+  const types = Object.keys(TYPE_NAMES).filter((t) =>
+    clauses.some((c) => sectionOf(c) === "results" && typeOf(c) === t));
+  if (con.tab === "results" && types.length > 1) {
+    const select = document.createElement("select");
+    select.id = "typeFilter";
+    select.setAttribute("aria-label", "Type of term");
+    select.innerHTML = '<option value="">All types</option>' +
+      types.map((t) => '<option value="' + t + '">' + TYPE_NAMES[t] + "</option>").join("");
+    select.value = con.type || "";
+    select.addEventListener("change", () => { con.type = select.value || null; renderResults(); });
+    filters.appendChild(select);
   }
-  if (inSection("pending").length) {
-    results.appendChild(group("pending", "Not yet analysed", inSection("pending")));
+  results.appendChild(filters);
+
+  if (con.tab === "aside") {
+    const some = inSection("aside");
+    if (!some.length) results.appendChild(sheet([], "Nothing has been set aside."));
+    REASONS.forEach(([reason, label]) => {
+      const group = some.filter((c) => (con.moved.has(c.id) ? "moved" : statusOf(c)) === reason);
+      if (!group.length) return;
+      const box = sheet(group, "");
+      box.insertAdjacentHTML("afterbegin", '<h3 class="group-title">' + label + " (" + group.length + ")</h3>");
+      results.appendChild(box);
+    });
+  } else if (con.tab === "pending") {
+    results.appendChild(sheet(inSection("pending"), "Everything has been checked."));
+  } else {
+    results.appendChild(sheet(
+      inSection("results").filter((c) => !con.type || typeOf(c) === con.type),
+      "No contract terms here. Look under Set aside to double-check."));
   }
-  results.appendChild(group("aside", "Set aside, please spot-check", inSection("aside")));
 }
 
 function exportClauses() {
-  const places = { results: "results", aside: "set aside", pending: "not yet analysed" };
+  const places = { results: "contract terms", aside: "set aside", pending: "not checked" };
   const rows = [["file", "page", "clause", "heading", "keywords", "section", "verdict", "type",
     "binds", "ai_summary", "moved_by_user", "clause_text", "model"]];
   con.plan.clauses.forEach((clause) => {
@@ -387,3 +447,10 @@ $("stop").addEventListener("click", () => {
 });
 document.querySelectorAll('input[name="mode"]').forEach((input) =>
   input.addEventListener("change", applyMode));
+document.querySelectorAll("#modeSwitch button").forEach((button) =>
+  button.addEventListener("click", () => {
+    document.querySelector('input[name="mode"][value="' + button.dataset.mode + '"]').checked = true;
+    applyMode();
+  }));
+renderKeywords();
+$("modeHelp").textContent = MODE_HELP[currentMode()];

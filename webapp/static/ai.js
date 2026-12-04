@@ -1,7 +1,6 @@
 "use strict";
 
-// The AI relevance filter. Uses $, escapeHtml, renderResults and lastReport
-// from the page's main script.
+// The topic filter. Uses $, escapeHtml, renderResults and lastReport from app.js.
 
 const LABELS = {
   DIRECTLY_RELEVANT: "Directly relevant",
@@ -36,13 +35,11 @@ function aiPasses(match) {
 function aiCell(match) {
   if (!ai.verdicts) return "";
   const verdict = ai.verdicts[match.id];
-  if (!verdict) return "<td></td>";
+  if (!verdict) return "";
   const confidence = verdict.confidence === null ? "" : " &middot; " + verdict.confidence.toFixed(2);
   return (
-    '<td class="verdict"><span class="tag ' + verdict.classification + '">' +
-    LABELS[verdict.classification] + "</span>" + confidence +
-    '<div class="ctx">' + escapeHtml(verdict.reason) + "</div>" +
-    '<div class="ctx small">' + escapeHtml(verdict.model) + "</div></td>"
+    '<div class="verdict"><span class="pill ' + verdict.classification + '">' +
+    LABELS[verdict.classification] + "</span>" + escapeHtml(verdict.reason) + confidence + "</div>"
   );
 }
 

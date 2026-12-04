@@ -49,6 +49,13 @@ from webapp import ai
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
 STATIC = Path(__file__).resolve().parent / "static"
+# The only files served besides the page itself.
+ASSETS = {
+    "/styles.css": "text/css; charset=utf-8",
+    "/app.js": "text/javascript; charset=utf-8",
+    "/ai.js": "text/javascript; charset=utf-8",
+    "/contract.js": "text/javascript; charset=utf-8",
+}
 
 # Guards on what one request may contain. The body is base64, so a 120 MB
 # request is about 90 MB of PDFs -- enough for a folder, small enough that a
@@ -194,8 +201,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._send(200, "text/html; charset=utf-8", page)
-        elif self.path in ("/ai.js", "/contract.js"):
-            self._send(200, "text/javascript; charset=utf-8", (STATIC / self.path[1:]).read_bytes())
+        elif self.path in ASSETS:
+            self._send(200, ASSETS[self.path], (STATIC / self.path[1:]).read_bytes())
         elif self.path == "/api/ai":
             self._send_json(200, ai.status())
         elif self.path.startswith("/api/job?id="):
