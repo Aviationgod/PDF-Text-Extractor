@@ -72,6 +72,41 @@ def context_window(text: str, start: int, end: int, chars: int) -> str:
     return " ".join(text[left:right].split())
 
 
+# End of a sentence, or a blank line between blocks of text.
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+|\n\s*\n")
+
+
+def passage_window(
+    text: str,
+    start: int,
+    end: int,
+    sentences: int = 2,
+    max_chars: int = 450,
+) -> str:
+    """The sentence holding ``[start, end)`` plus ``sentences`` on each side.
+
+    The hit is wrapped in ``[[ ]]`` so it can be told apart from other
+    occurrences of the same word nearby. Each side is limited to ``max_chars``
+    because text pulled from a PDF (lists, tables) may have no punctuation.
+    """
+    begin = max(0, start - max_chars)
+    before = text[begin:start]
+    cuts = [found.end() for found in _SENTENCE_END.finditer(before)]
+    if len(cuts) > sentences:
+        before = before[cuts[-(sentences + 1)]:]
+    elif begin and " " in before:
+        before = before[before.find(" ") + 1:]  # do not begin mid-word
+
+    after = text[end:end + max_chars]
+    cuts = [found.end() for found in _SENTENCE_END.finditer(after)]
+    if len(cuts) > sentences:
+        after = after[:cuts[sentences]]
+    elif end + max_chars < len(text) and " " in after:
+        after = after[:after.rfind(" ")]  # do not stop mid-word
+
+    return " ".join(f"{before}[[{text[start:end]}]]{after}".split())
+
+
 def fuzzy_windows(
     haystack: str,
     needle: str,

@@ -35,7 +35,37 @@ is one HTML file and the server uses only the Python standard library.
 ```
 
 The server listens on `127.0.0.1` only. Uploaded files go to a temporary
-folder that is deleted before the reply is sent; nothing leaves this computer.
+folder that is deleted before the reply is sent. Extraction happens entirely on
+this computer; only the optional AI filter below sends text out.
+
+## AI relevance filter (optional)
+
+After extracting, the web UI can judge **each hit** against your topic as
+directly relevant, indirectly relevant, uncertain or irrelevant.
+
+1. Copy `.env.example` to `.env` and add a free API key: `GEMINI_API_KEY`
+   (main) and/or `GROQ_API_KEY` (backup). `.env` is ignored by Git.
+2. Type your topic in one short line.
+3. Optionally press **Suggest meanings** and tick the uses you want.
+4. Press **Filter hits**.
+
+Above the results you can then:
+
+- **Retry unjudged hits**: send only the hits that got no answer, with the same
+  topic, ticks and instructions as before.
+- **Export all hits (CSV)**: save every hit with its label, confidence and
+  reason. The web page does not keep results after a reload.
+- **Show all settings**: see what was used for the labels on screen.
+
+The text around each hit is sent to the provider, and free plans may keep or
+use it: **do not use this on confidential documents**. Hits that no provider
+answers are shown as "Not classified", never as irrelevant. Verdicts are saved
+in `output/cache/` so a rerun does not spend quota. Confidence scores come from
+the model and are not measured accuracy.
+
+Known limitations: the accuracy of the labels has not been measured, and the
+current token pacing for Groq's free plan has only had a small live test, not a
+full run on large documents.
 
 ## Command line
 
@@ -186,6 +216,7 @@ src/report/json_writer.py the JSON report (and the web reply)
 src/report/tabular.py     CSV and XLSX reports
 src/pipeline.py           the one place the stages are chained
 src/cli.py                arguments, printing, exit codes
+src/classify/             optional AI relevance filter over the hits
 webapp/                   the local upload UI
 ```
 

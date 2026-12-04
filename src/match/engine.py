@@ -85,6 +85,8 @@ def match_pages(
                     matches.append(found)
 
     matches.sort(key=lambda match: (match.page_no, match.offset, match.keyword))
+    for number, match in enumerate(matches, start=1):
+        match.occurrence_id = f"{doc_id}#{number}"
     return matches
 
 
@@ -205,4 +207,5 @@ def _to_match(
         matched_form=original[offset:last],
         score=score,
         context=scoring.context_window(original, offset, last, context_chars),
+        passage=scoring.passage_window(original, offset, last),
     )

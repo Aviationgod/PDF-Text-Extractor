@@ -14,6 +14,9 @@ to disk. The temporary folder is deleted before the response is sent, and the
 response never contains a temporary path: each document is named by the file
 the user uploaded.
 
+The optional AI relevance filter (``webapp/ai.py``) is the one part that sends
+text off this computer, and only when the user asks for it.
+
 It listens on 127.0.0.1 only (never 0.0.0.0), so the page is reachable from
 this computer and not from the network.
 """
@@ -41,6 +44,7 @@ from src.config import load_settings
 from src.ingest.loader import doc_id_for
 from src.pipeline import TOOL_VERSION, run_pipeline
 from src.report import json_writer
+from webapp import ai
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -151,6 +155,7 @@ def run_request(payload: dict) -> dict:
 
     report = json_writer.run_to_dict(run)
     report["input_dir"] = "uploaded files"
+    report["run_id"] = ai.remember(run)
     for doc in report["documents"]:
         doc["file"] = names.get(doc["doc_id"], Path(doc["path"]).name)
         doc["path"] = doc["file"]
@@ -189,20 +194,36 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._send(200, "text/html; charset=utf-8", page)
+        elif self.path == "/ai.js":
+            self._send(200, "text/javascript; charset=utf-8", (STATIC / "ai.js").read_bytes())
+        elif self.path == "/api/ai":
+            self._send_json(200, ai.status())
+        elif self.path.startswith("/api/job?id="):
+            try:
+                self._send_json(200, ai.job_status(self.path.split("=", 1)[1]))
+            except ai.AiError as exc:
+                self._send_json(exc.status, {"error": str(exc)})
         elif self.path == "/api/health":
             self._send_json(200, {"ok": True, "version": TOOL_VERSION})
         else:
             self._send(404, "text/plain; charset=utf-8", b"not found")
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/api/run":
+        routes = {
+            "/api/run": run_request,
+            "/api/suggest": ai.start_suggest,
+            "/api/classify": ai.start_classify,
+            "/api/cancel": ai.cancel_job,
+        }
+        route = routes.get(self.path)
+        if route is None:
             self._send(404, "text/plain; charset=utf-8", b"not found")
             return
 
         try:
             payload = self._read_json()
-            report = run_request(payload)
-        except RequestError as exc:
+            report = route(payload)
+        except (RequestError, ai.AiError) as exc:
             self._send_json(exc.status, {"error": str(exc)})
         except Exception as exc:  # never leak a traceback to the page
             self._send_json(500, {"error": f"unexpected failure: {exc}"})
@@ -210,6 +231,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, report)
 
     def _read_json(self) -> dict:
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+        if content_type.lower() != "application/json":
+            raise RequestError(415, "send the request as application/json")
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

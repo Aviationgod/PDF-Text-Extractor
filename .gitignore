@@ -20,3 +20,10 @@ Thumbs.db
 # Temporary folders
 .cloud-attachments/
 .freebuff/
+
+# The example file is safe to commit; real keys live in .env
+!.env.example
+
+# Private documents and anything derived from them
+input/pdfs/
+output/

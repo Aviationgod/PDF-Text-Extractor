@@ -100,6 +100,9 @@
   }
   .filters b { font-family: var(--mono); }
   .filters .hint { color: var(--muted); font-size: 12.5px; }
+  .filters .used { flex-basis: 100%; font-size: 12.5px; color: var(--muted); }
+  .filters .used details { margin-top: 4px; }
+  .filters .used b { font-family: inherit; }
 
   .doc { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
   .doc > .head {
@@ -123,6 +126,23 @@
   td.num { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
   td .form { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
   td .ctx { color: var(--muted); font-size: 12.5px; }
+  .ai { margin-top: 20px; }
+  .ai .field { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+  .ai .note { color: var(--warn); font-size: 13px; }
+  .ai textarea { min-height: 80px; margin-top: 8px; }
+  .ai .actions { display: flex; gap: 10px; margin-top: 14px; }
+  .ai fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0 0; padding: 6px 12px 10px; }
+  .ai fieldset label { display: flex; gap: 9px; align-items: baseline; padding: 4px 0; cursor: pointer; }
+  .ai fieldset .ctx { display: block; }
+  .ctx { color: var(--muted); font-size: 12.5px; }
+  .ctx.small { font-size: 11px; opacity: .7; }
+  td.verdict { width: 30%; font-size: 12.5px; }
+  .tag { font-weight: 600; }
+  .tag.DIRECTLY_RELEVANT { color: var(--ok); }
+  .tag.INDIRECTLY_RELEVANT { color: var(--accent); }
+  .tag.UNCERTAIN, .tag.NOT_CLASSIFIED { color: var(--warn); }
+  .tag.IRRELEVANT { color: var(--bad); }
+  [hidden] { display: none !important; }
   mark { background: #2d4d7a; color: #fff; border-radius: 3px; padding: 0 2px; }
   details { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
   details summary { cursor: pointer; }
@@ -140,7 +160,7 @@
   <div class="grid">
     <section class="panel">
       <h2>1. PDFs</h2>
-      <p class="hint">Nothing is uploaded anywhere: these files go to the local server on this computer.</p>
+      <p class="hint">Extraction happens on this computer. Only the optional AI filter below sends text out.</p>
       <div class="drop" id="drop">
         <p>Drop PDF files here</p>
         <button type="button" id="pick">Choose files…</button>
@@ -180,6 +200,30 @@ hydrogen | H2
       <p class="status" id="status"></p>
     </section>
   </div>
+
+  <section class="panel ai" id="aiPanel" hidden>
+    <h2>3. AI relevance filter (optional)</h2>
+    <p class="hint">
+      Sends the text around your hits to Google Gemini or Groq. On free plans the
+      provider may keep or use it, so do not use this on confidential documents.
+      <span id="providers"></span>
+    </p>
+    <p class="note" id="capNote" hidden>Some pages reached "Max hits per page", so not every occurrence will be judged.</p>
+    <label class="field">Your topic, in one short line
+      <input type="text" id="topic" maxlength="500" placeholder="hydrogen as fuel for vehicles" />
+    </label>
+    <button type="button" id="suggest">Suggest meanings</button>
+    <div id="meanings"></div>
+    <details>
+      <summary>Advanced: extra instructions</summary>
+      <textarea id="details" maxlength="4000" placeholder="Anything else to include or ignore"></textarea>
+    </details>
+    <div class="actions">
+      <button type="button" class="primary" id="classify">Filter hits</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+    </div>
+    <p class="status" id="aiStatus"></p>
+  </section>
 
   <section class="results" id="results"></section>
 </div>
@@ -285,8 +329,8 @@ function keywordHits(raw) {
 
 function visibleMatches(doc) {
   const all = doc.matches || [];
-  if (activeKeyword === null) return all;
-  return all.filter((match) => match.keyword === activeKeyword);
+  return all.filter((match) =>
+    (activeKeyword === null || match.keyword === activeKeyword) && aiPasses(match));
 }
 
 function filterBar() {
@@ -339,7 +383,9 @@ function docCard(doc) {
   } else if (!hits) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "No keyword was found in this document.";
+    empty.textContent = (doc.matches || []).length
+      ? "No hit in this document passes the current filters."
+      : "No keyword was found in this document.";
     body.appendChild(empty);
   } else {
     const table = document.createElement("table");
@@ -351,10 +397,12 @@ function docCard(doc) {
         '<td class="num">' + match.score + "</td>" +
         '<td><span class="form">' + escapeHtml(match.matched_form) + "</span>" +
         '<div class="ctx">' + highlight(match.context, match.matched_form) + "</div></td>" +
+        aiCell(match) +
         "</tr>")
       .join("");
     table.innerHTML =
-      "<thead><tr><th>Page</th><th>Keyword</th><th>Score</th><th>Found &amp; context</th></tr></thead>" +
+      "<thead><tr><th>Page</th><th>Keyword</th><th>Score</th><th>Found &amp; context</th>" +
+      (ai.verdicts ? "<th>AI relevance</th>" : "") + "</tr></thead>" +
       "<tbody>" + rows + "</tbody>";
     body.appendChild(table);
   }
@@ -376,6 +424,7 @@ function docCard(doc) {
 function render(data) {
   lastReport = data;
   activeKeyword = null;
+  aiReset(data);
   renderResults();
 }
 
@@ -422,6 +471,7 @@ function renderResults() {
   });
 
   if (activeKeyword !== null) results.appendChild(filterBar());
+  if (ai.verdicts) results.appendChild(aiBar());
 
   let shown = 0;
   (lastReport.documents || []).forEach((doc) => {
@@ -511,5 +561,6 @@ drop.addEventListener("drop", (event) => {
 });
 $("run").addEventListener("click", run);
 </script>
+<script src="/ai.js"></script>
 </body>
 </html>

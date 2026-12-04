@@ -43,6 +43,7 @@ def keyword_to_dict(keyword: Keyword) -> dict:
 def match_to_dict(match: Match) -> dict:
     """One hit. ``page`` is 1-based; ``offset`` indexes the original text."""
     return {
+        "id": match.occurrence_id,
         "keyword": match.keyword,
         "page": match.page_no,
         "offset": match.offset,

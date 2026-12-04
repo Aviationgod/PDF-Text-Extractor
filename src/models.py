@@ -136,6 +136,11 @@ class Match:
     matched_form: str
     score: float
     context: str
+    # Unique within a run; assigned by the engine. ``passage`` is the wider
+    # text around the hit, with the hit itself wrapped in [[ ]], used by the
+    # AI relevance filter in ``src/classify/``.
+    occurrence_id: str = ""
+    passage: str = ""
 
 
 @dataclass
