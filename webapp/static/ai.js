@@ -161,15 +161,20 @@ function buildCsv() {
         verdict.reason, verdict.model, ai.used.topic]);
     })
   );
-  return rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return rows;
 }
 
 function exportCsv() {
+  saveCsv(buildCsv(), "keyword-hits-ai.csv");
+}
+
+function saveCsv(rows, name) {
+  const text = rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
   // The leading mark makes Excel read the file as UTF-8.
-  const blob = new Blob(["\ufeff" + buildCsv()], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\ufeff" + text], { type: "text/csv;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "keyword-hits-ai.csv";
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -181,7 +186,7 @@ function aiReset(report) {
   ai.suggestions = [];
   ai.runId = report.run_id;
   $("meanings").innerHTML = "";
-  $("aiPanel").hidden = !(report.totals || {}).matches;
+  $("topicFilter").open = false;
   aiStatus("");
   if (ai.jobId) cancelJob();
   const capped = (report.documents || []).some((doc) =>

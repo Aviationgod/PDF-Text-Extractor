@@ -126,6 +126,28 @@
   td.num { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
   td .form { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
   td .ctx { color: var(--muted); font-size: 12.5px; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 14px; }
+  .modes label {
+    display: flex; gap: 9px; align-items: flex-start; cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px;
+  }
+  .modes label:has(input:checked) { border-color: var(--accent); background: #1d2b42; }
+  .modes .ctx { display: block; }
+  #topicFilter { margin-top: 0; }
+  #topicFilter > summary { font-size: 14px; }
+  #bar { width: 100%; margin-top: 12px; }
+  .group { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 18px; margin: 0; }
+  .group > summary { cursor: pointer; color: var(--text); font-size: 14.5px; font-weight: 600; }
+  .group h4 { margin: 14px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .clause { border-top: 1px solid var(--line); padding: 12px 0; margin-top: 10px; font-size: 13.5px; color: var(--text); }
+  .clause .where { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; color: var(--muted); font-size: 12.5px; }
+  .clause .where b { color: var(--text); }
+  .clause .where button { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+  .clause blockquote { margin: 8px 0 0; padding: 0 0 0 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+  .clause .says { margin: 6px 0 0; color: var(--muted); }
+  .tag.CONTRACT_TERM { color: var(--ok); }
+  .tag.PASSING_MENTION { color: var(--muted); }
+  .tag.NOT_ANALYSED { color: var(--warn); }
   .ai { margin-top: 20px; }
   .ai .field { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
   .ai .note { color: var(--warn); font-size: 13px; }
@@ -160,7 +182,7 @@
   <div class="grid">
     <section class="panel">
       <h2>1. PDFs</h2>
-      <p class="hint">Extraction happens on this computer. Only the optional AI filter below sends text out.</p>
+      <p class="hint">Extraction happens on this computer. Text is sent to an AI service only when you start an analysis.</p>
       <div class="drop" id="drop">
         <p>Drop PDF files here</p>
         <button type="button" id="pick">Choose files…</button>
@@ -196,13 +218,39 @@ hydrogen | H2
         <label>Context characters <input type="number" id="context" min="0" max="400" step="10" value="60" /></label>
       </div>
 
+      <div class="modes" role="radiogroup" aria-label="Mode">
+        <label><input type="radio" name="mode" value="ai" checked />
+          <span><b>AI Mode</b><span class="ctx">Finds where keywords are used as contract terms</span></span></label>
+        <label><input type="radio" name="mode" value="manual" />
+          <span><b>Manual Mode</b><span class="ctx">Every keyword hit, no AI</span></span></label>
+      </div>
+
       <button type="button" class="primary" id="run">Extract keywords</button>
       <p class="status" id="status"></p>
     </section>
   </div>
 
+  <section class="panel ai" id="contractPanel" hidden>
+    <h2>3. AI contract analysis</h2>
+    <p class="hint">
+      Sends the clauses containing your keywords to the AI service. On free plans the
+      provider may keep or use them, so check its terms before using a confidential
+      contract. This helps you find and review wording; it is not legal advice.
+      <span id="contractProviders"></span>
+    </p>
+    <p id="estimate"></p>
+    <p class="note" id="contractNote" hidden></p>
+    <div class="actions">
+      <button type="button" class="primary" id="analyse">Start analysis</button>
+      <button type="button" id="stop" hidden>Stop</button>
+    </div>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <p class="status" id="contractStatus"></p>
+  </section>
+
   <section class="panel ai" id="aiPanel" hidden>
-    <h2>3. AI relevance filter (optional)</h2>
+    <details id="topicFilter">
+    <summary>Topic filter (optional, uses AI quota)</summary>
     <p class="hint">
       Sends the text around your hits to Google Gemini or Groq. On free plans the
       provider may keep or use it, so do not use this on confidential documents.
@@ -223,6 +271,7 @@ hydrogen | H2
       <button type="button" id="cancel" hidden>Cancel</button>
     </div>
     <p class="status" id="aiStatus"></p>
+    </details>
   </section>
 
   <section class="results" id="results"></section>
@@ -425,13 +474,15 @@ function render(data) {
   lastReport = data;
   activeKeyword = null;
   aiReset(data);
-  renderResults();
+  contractReset(data);
+  applyMode();
 }
 
 function renderResults() {
   const results = $("results");
   results.innerHTML = "";
   if (!lastReport) return;
+  if (currentMode() === "ai") return renderContract(results);
 
   const totals = lastReport.totals || {};
   const summary = document.createElement("div");
@@ -514,7 +565,8 @@ async function run() {
         keywords,
         files: payloadFiles,
         fuzzy_threshold: numberField("threshold", 85, 0, 100),
-        max_hits_per_page: numberField("maxHits", 50, 1, 500),
+        // AI Mode must not lose occurrences to the per-page cap.
+        max_hits_per_page: currentMode() === "ai" ? 500 : numberField("maxHits", 50, 1, 500),
         context_chars: numberField("context", 60, 0, 400),
       }),
     });
@@ -562,5 +614,6 @@ drop.addEventListener("drop", (event) => {
 $("run").addEventListener("click", run);
 </script>
 <script src="/ai.js"></script>
+<script src="/contract.js"></script>
 </body>
 </html>

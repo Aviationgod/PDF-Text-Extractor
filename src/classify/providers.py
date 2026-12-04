@@ -163,6 +163,7 @@ class Groq:
     min_interval = 2.0
     tokens_per_minute = 8000  # until the first reply tells us the real limit
     reply_allowance = 1500    # tokens the answer and reasoning may use
+    reasoning_effort = ""     # "low" spends fewer tokens; "" is the default
 
     def __init__(self, key: str, model: str) -> None:
         self.key = key
@@ -178,10 +179,31 @@ class Groq:
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
         self.budget.spend(self._estimate(system, user, schema))
-        reply = _post(
+        effort = {}
+        if self.reasoning_effort and self.model.startswith("openai/gpt-oss"):
+            effort = {"reasoning_effort": self.reasoning_effort}
+        try:
+            reply = self._send(system, user, schema, effort)
+        except ProviderError as exc:
+            if not effort or "reasoning_effort" not in str(exc):
+                raise
+            self.reasoning_effort = ""  # not accepted: carry on without it
+            reply = self._send(system, user, schema, {})
+        try:
+            choice = reply["choices"][0]
+            text = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise ProviderError("the reply had no message") from None
+        if choice.get("finish_reason") == "length":
+            raise ProviderError("the model's reply was cut off")
+        return _parse(text or "")
+
+    def _send(self, system: str, user: str, schema: dict, extra: dict) -> dict:
+        return _post(
             "https://api.groq.com/openai/v1/chat/completions",
             {"Authorization": f"Bearer {self.key}"},
             {
+                **extra,
                 "model": self.model,
                 "messages": [
                     {"role": "system", "content": system},
@@ -194,14 +216,6 @@ class Groq:
             },
             observe=self.budget.observe,
         )
-        try:
-            choice = reply["choices"][0]
-            text = choice["message"]["content"]
-        except (KeyError, IndexError, TypeError):
-            raise ProviderError("the reply had no message") from None
-        if choice.get("finish_reason") == "length":
-            raise ProviderError("the model's reply was cut off")
-        return _parse(text or "")
 
 
 def configured_providers() -> list:

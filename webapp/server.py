@@ -194,8 +194,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._send(200, "text/html; charset=utf-8", page)
-        elif self.path == "/ai.js":
-            self._send(200, "text/javascript; charset=utf-8", (STATIC / "ai.js").read_bytes())
+        elif self.path in ("/ai.js", "/contract.js"):
+            self._send(200, "text/javascript; charset=utf-8", (STATIC / self.path[1:]).read_bytes())
         elif self.path == "/api/ai":
             self._send_json(200, ai.status())
         elif self.path.startswith("/api/job?id="):
@@ -214,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/suggest": ai.start_suggest,
             "/api/classify": ai.start_classify,
             "/api/cancel": ai.cancel_job,
+            "/api/contract/plan": ai.contract_plan,
+            "/api/contract/analyse": ai.contract_analyse,
         }
         route = routes.get(self.path)
         if route is None:

@@ -80,7 +80,8 @@ class Runner:
                     rate_hits += 1
                     wait = DEFAULT_RATE_WAIT if exc.retry_after is None else exc.retry_after
                     rate_waited += wait
-                    if wait > MAX_WAIT or rate_waited > MAX_TOTAL_WAIT or rate_hits > MAX_RATE_RETRIES:
+                    daily = "per day" in str(exc).lower()
+                    if daily or wait > MAX_WAIT or rate_waited > MAX_TOTAL_WAIT or rate_hits > MAX_RATE_RETRIES:
                         # Only a limit we give up on is a problem to report.
                         self._record(f"{provider.name}: {exc}")
                         self.disabled[provider.name] = "rate limit reached"

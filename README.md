@@ -38,7 +38,36 @@ The server listens on `127.0.0.1` only. Uploaded files go to a temporary
 folder that is deleted before the reply is sent. Extraction happens entirely on
 this computer; only the optional AI filter below sends text out.
 
-## AI relevance filter (optional)
+## AI Mode: contract analysis
+
+The web UI starts in **AI Mode**. It finds the places where your keywords are
+used as contract terms. **Manual Mode** shows every keyword hit with no AI; you
+can switch between them at any time, and switching sends nothing.
+
+1. Add the contract PDF, type keywords and press **Extract keywords**. This
+   happens on your computer.
+2. The page shows how many clauses contain your keywords and the estimated
+   requests, tokens and time. Nothing has been sent yet.
+3. Press **Start analysis**. Only the clauses containing keywords are sent,
+   each one once.
+
+Results show the original wording, page, clause number and heading, plus the
+AI's view of the type (obligation, right, prohibition, condition, definition,
+payment, liability), who is bound and a one-line summary. Contents lines and
+headings are set aside by rule, and passing mentions by the AI. **Spot-check the
+"Set aside" section**; any clause can be moved either way, and CSV export
+includes all of them.
+
+Finished clauses are saved in `output/cache/`. If a limit runs out or you press
+Stop, run the same PDF and keywords again later to continue. Provider limits are
+set in `.env` (see `.env.example`).
+
+Limitations: clause detection relies on numbering and headings, scanned PDFs are
+not supported in AI Mode's intended use, a keyword search cannot find wording
+that avoids your keywords, accuracy has not been measured, and this is not legal
+advice.
+
+## Topic filter (in Manual Mode, optional)
 
 After extracting, the web UI can judge **each hit** against your topic as
 directly relevant, indirectly relevant, uncertain or irrelevant.
@@ -216,7 +245,8 @@ src/report/json_writer.py the JSON report (and the web reply)
 src/report/tabular.py     CSV and XLSX reports
 src/pipeline.py           the one place the stages are chained
 src/cli.py                arguments, printing, exit codes
-src/classify/             optional AI relevance filter over the hits
+src/classify/             AI providers, pacing and the topic filter
+src/contract/             AI Mode: clause detection and review
 webapp/                   the local upload UI
 ```
 

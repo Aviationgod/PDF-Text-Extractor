@@ -16,6 +16,8 @@ from src.classify.providers import configured_providers
 from src.classify.runner import Cancelled, Runner
 from src.classify.service import Cache, Objective, Occurrence, classify
 from src.config import load_settings
+from src.contract import review
+from src.contract.clauses import Clause, build_clauses
 
 MAX_RUNS = 5
 MAX_JOBS = 20
@@ -25,6 +27,7 @@ MAX_DETAILS = 4000
 _lock = threading.Lock()
 _runs: OrderedDict[str, list[Occurrence]] = OrderedDict()
 _jobs: OrderedDict[str, "Job"] = OrderedDict()
+_contracts: dict[str, list[Clause]] = {}  # same run ids as _runs
 
 
 class AiError(Exception):
@@ -40,11 +43,17 @@ def remember(run) -> str:
         for doc in run.docs
         for match in doc.matches
     ]
+    clauses = [
+        clause
+        for doc in run.docs
+        for clause in build_clauses(doc.doc_id, doc.page_texts, doc.matches)
+    ]
     run_id = secrets.token_urlsafe(12)
     with _lock:
         _runs[run_id] = occurrences
+        _contracts[run_id] = clauses
         while len(_runs) > MAX_RUNS:
-            _runs.popitem(last=False)
+            _contracts.pop(_runs.popitem(last=False)[0], None)
     return run_id
 
 
@@ -179,6 +188,67 @@ def start_classify(payload: dict) -> dict:
     def work(runner: Runner, job: Job) -> dict:
         cache = Cache(load_settings().output_dir / "cache" / "classifications.json")
         return {"verdicts": classify(occurrences, objective, runner, cache, job.progress)}
+
+    return _start(providers, work)
+
+
+def _clauses(payload: dict) -> list[Clause]:
+    if not isinstance(payload, dict):
+        raise AiError(400, "expected a JSON object")
+    run_id = payload.get("run_id")
+    with _lock:
+        clauses = _contracts.get(run_id) if isinstance(run_id, str) else None
+    if clauses is None:
+        raise AiError(404, "those results are no longer held: extract the keywords again")
+    return clauses
+
+
+def _contract_cache() -> Cache:
+    return Cache(load_settings().output_dir / "cache" / "contract.json")
+
+
+def contract_plan(payload: dict) -> dict:
+    """The clauses found and what analysing them would cost. Sends nothing."""
+    clauses = _clauses(payload)
+    providers = configured_providers()
+    limits = review.load_limits()
+    return {
+        "clauses": [
+            {
+                "id": c.id, "doc_id": c.doc_id, "number": c.number, "heading": c.heading,
+                "page": c.page, "text": c.text, "rule": c.rule,
+                "trimmed": not c.rule and review.excerpt(c, limits.clause_chars)[1],
+                "hits": [
+                    {"id": h.id, "keyword": h.keyword, "start": h.start, "end": h.end}
+                    for h in c.hits
+                ],
+            }
+            for c in clauses
+        ],
+        "estimate": review.estimate(clauses, providers, limits, _contract_cache()),
+        "providers": [f"{p.name}/{p.model}" for p in providers],
+    }
+
+
+def contract_analyse(payload: dict) -> dict:
+    """Start analysing, either everything or just the clause ids in ``only``."""
+    clauses = _clauses(payload)
+    if "only" in payload:
+        ids = payload["only"]
+        if not isinstance(ids, list):
+            raise AiError(400, "only must be a list of clause ids")
+        wanted = {item for item in ids if isinstance(item, str)}
+        clauses = [c for c in clauses if c.id in wanted]
+    if not any(not c.rule for c in clauses):
+        raise AiError(400, "there are no clauses to analyse")
+    providers = configured_providers()
+    if not providers:
+        raise AiError(400, "no API key found: add GROQ_API_KEY to the .env file")
+
+    def work(runner: Runner, job: Job) -> dict:
+        verdicts, stopped = review.analyse(
+            clauses, runner, review.load_limits(), _contract_cache(), job.progress)
+        return {"verdicts": verdicts, "stopped": stopped}
 
     return _start(providers, work)
 

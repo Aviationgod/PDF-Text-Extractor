@@ -159,6 +159,8 @@ class DocResult:
     matches: list[Match] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    # Cleaned page text, one string per page; AI Mode rebuilds clauses from it.
+    page_texts: list[str] = field(default_factory=list)
 
 
 @dataclass
