@@ -1,0 +1,13 @@
+# Runtime dependencies. Install into the project-local .venv only:
+#   python -m venv .venv
+#   .venv/Scripts/python.exe -m pip install -r requirements.txt
+pymupdf>=1.24
+rapidfuzz>=3.6
+pandas>=2.2
+openpyxl>=3.1
+pyyaml>=6.0
+pypdf>=4.0        # encrypted-file fallback only; PyMuPDF stays primary
+
+# Deferred until a real PDF needs them (not installed yet):
+#   pdfplumber               # tables that PyMuPDF flattens
+#   pytesseract + pdf2image  # scanned pages; also needs Tesseract + Poppler

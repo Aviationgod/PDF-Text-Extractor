@@ -1,0 +1,194 @@
+# PDF Text Extractor
+
+Read the text of every PDF in a folder, match a list of keywords, and report
+**where** each one appears: document, page, character offset, the text as the
+PDF shows it, and a context window.
+
+Two ways to use it: a **local web UI** where you drop in PDFs and type the
+keywords, or the **command line** for a whole folder.
+
+## Setup
+
+Everything is installed into this project's own `.venv` -- never globally,
+because the global `python` here resolves to an unrelated environment.
+
+```bash
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+```
+
+Then put your PDFs in `input/pdfs/` and your keywords in `input/keywords.txt`.
+
+## Web UI (upload + keywords)
+
+```bash
+.venv/Scripts/python.exe run_web.py
+```
+
+Open <http://127.0.0.1:8000>, drop in your PDFs, type the keywords, press
+**Extract keywords**. Results show per document: page, keyword, score, the text
+found and a context window. No build step, no front-end dependencies: the page
+is one HTML file and the server uses only the Python standard library.
+
+```bash
+.venv/Scripts/python.exe run_web.py --port 8080 --open
+```
+
+The server listens on `127.0.0.1` only. Uploaded files go to a temporary
+folder that is deleted before the reply is sent; nothing leaves this computer.
+
+## Command line
+
+```bash
+.venv/Scripts/python.exe -m src.cli
+.venv/Scripts/python.exe -m src.cli --input input/pdfs --keywords input/keywords.txt
+.venv/Scripts/python.exe -m src.cli --formats json csv --no-recursive --output out
+```
+
+Exit codes: `0` every document was read, `1` at least one document failed
+(the rest were still reported), `2` the run could not start (bad settings,
+missing keywords file, bad folder).
+
+## Keywords: the four modes
+
+One rule per line in `input/keywords.txt` (or in the web UI's box). Blank lines
+and lines starting with `#` are comments.
+
+| Form | Mode | Matches |
+| --- | --- | --- |
+| `hydrogen` | exact | the whole word, any case: not `hydrogenated`, not `biohydrogen` |
+| `"fuel cell"` | phrase | the words in this order, any whitespace between them |
+| `%hydrogen` | substring | anywhere, edges included: `biohydrogen`, `hydrogenated` |
+| `~hydrogn` | fuzzy | a close miss (typo), score at or above the fuzzy threshold |
+| `/hydro[a-z]+/` | regex | a Python regex, matched against the **normalized (lowercase)** page text |
+| `hydrogen ~5 storage` | proximity | both terms with at most 5 words between them, in either order |
+| `hydrogen \| H2 \| "fuel cell"` | alternatives | whichever spelling is on the page, reported once per line |
+| `!hydrogenated` | exclusion | drops every page this rule matches from the whole run |
+
+Notes:
+
+- Only double quotes (straight or curly) make a phrase, so `don't` is an exact
+  keyword.
+- A trailing ` # note` is a comment on every form except a regex.
+- Write regexes in lowercase: the page text is normalized before matching, so
+  `/Hydrogen/` never matches but `/hydrogen/` does.
+- `a | b | c` is alternatives (spaces around the `|`): whichever part is on
+  the page is reported once, under the line you typed -- not one row per
+  spelling.
+- `hydrogen ~5 storage` finds the two terms with at most 5 words between
+  them, in either order; a term is a word or a `"phrase"`, and the hit's text
+  runs from the first term to the second.
+- `%` and `~` match without word edges, so `%hydrogen` is the form to use
+  when `hydrogenated` and `biohydrogen` should count too.
+- A line starting with `!` is an **exclusion**: any page that matches it
+  reports no hits from any other rule, and the document's notes name the rule
+  that dropped the page. An exclusion never adds a hit itself, so a file of
+  only exclusions finds nothing.
+- Exclusions are checked first, on the same normalized text as everything
+  else, so `!hydrogenated` and `hydrogen` never disagree about a page.
+- A malformed rule is a config error and stops the run with its line number;
+  a bad **PDF** never stops a run.
+
+## What "normalized" means
+
+Both the page text and the keywords go through the **same** function
+(`src/keywords/normalize.py`): ligatures and accents expanded (`ﬁ` -> `fi`,
+`Café` -> `cafe`), NBSP and soft hyphens removed, `co-\noperate` joined,
+whitespace collapsed and lowercased. That is why a keyword with an accent
+matches either spelling, and why a phrase matches across a line break.
+
+Hits are reported at an offset in the **original** page text (before
+normalization), so you can find them in the PDF itself.
+
+## Headers, footers and page numbers
+
+Before matching, repeated page furniture is removed, and what was removed is
+listed in the warnings of each document:
+
+- **page numbers** (`Page 12 of 40`, `12 / 40`, a bare `12`) are removed on any
+  document once they repeat at a page edge on two pages;
+- **plain repeated text** (a running title, a letterhead, a stamp) is removed
+  only on documents with **3 or more pages**, repeating at an edge on at least
+  half of them.
+
+So on a 1- or 2-page document a repeated heading is kept -- it is content --
+while page numbers still go.
+
+## Output
+
+```
+output/
+  extracted/<doc_id>.txt     cleaned, normalized page text (check a hit here)
+  results/results.json       the whole run, one object
+  results/results.xlsx       Summary sheet + one sheet per document
+  results/csv/<doc_id>.csv   one row per hit, per document
+```
+
+`doc_id` comes from the path inside the input folder:
+`input/pdfs/finance/q3.pdf` -> `finance-q3`.
+
+The JSON has `totals`, the parsed `keywords` (mode and normalized form), and
+per document: `page_count`, `page_char_counts`, `warnings`, `error`, and every
+`match` with `page`, `offset`, `matched_form`, `score` and `context`.
+
+## Settings
+
+`config/settings.yaml` (every key is optional; defaults live in
+`src/config.py`).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `paths.input_dir` | `input/pdfs` | folder searched for PDFs |
+| `paths.keywords_file` | `input/keywords.txt` | keyword list |
+| `paths.output_dir` | `output` | where reports go |
+| `ingest.recursive` | `true` | search sub-folders |
+| `extract.min_native_chars` | `20` | below this a page is treated as a scan |
+| `extract.ocr_enabled` | `false` | try OCR on pages without text |
+| `extract.aggressive_rejoin` | `false` | join broken lines without a hyphen |
+| `extract.boilerplate_edge_lines` | `3` | lines checked at each page edge |
+| `extract.boilerplate_min_page_ratio` | `0.5` | share of pages a repeated line needs |
+| `keywords.fuzzy_threshold` | `85` | score a `~keyword` must reach (0-100) |
+| `match.max_hits_per_page` | `50` | cap per keyword per page |
+| `match.context_chars` | `60` | characters of context around a hit |
+| `report.formats` | `[json, csv, xlsx]` | reports to write |
+| `report.summary_sheet` | `true` | add the XLSX Summary sheet |
+
+Paths are relative to the project root (the folder with `src/`), not to your
+shell's current directory.
+
+## OCR (off by default)
+
+A page with no text layer is a scan. With `extract.ocr_enabled: true` those
+pages are rendered and OCR'd; the packages are optional and not installed by
+default:
+
+```bash
+.venv/Scripts/python.exe -m pip install pytesseract pdf2image pillow
+```
+
+and the tesseract binary plus poppler must be on `PATH`. If any of that is
+missing while OCR is on, the run says so in the warnings and keeps the native
+text -- it never fails.
+
+## How it fits together
+
+```
+src/ingest/discovery.py   find the PDFs (skips lock/hidden files, folders)
+src/ingest/loader.py      open one PDF -> raw page text, or a clean error
+src/extract/cleaner.py    strip repeated headers/footers/page numbers
+src/extract/text.py       clean + normalize + route pages to OCR
+src/extract/ocr.py        optional OCR for scanned pages
+src/keywords/parser.py    keywords.txt -> rules
+src/keywords/normalize.py the one normalization used on both sides
+src/match/scoring.py      build a matcher per mode, score fuzzy windows
+src/match/engine.py       run the rules over pages, map hits to real offsets
+src/report/json_writer.py the JSON report (and the web reply)
+src/report/tabular.py     CSV and XLSX reports
+src/pipeline.py           the one place the stages are chained
+src/cli.py                arguments, printing, exit codes
+webapp/                   the local upload UI
+```
+
+Each stage passes dataclasses from `src/models.py` and never reaches into
+another stage's internals; `src/pipeline.py` is the only place that connects
+them.

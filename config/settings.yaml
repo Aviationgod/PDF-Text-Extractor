@@ -1,0 +1,32 @@
+# PDF text extractor settings.
+# Paths are relative to the project root (the folder that contains src/).
+# Any missing key falls back to the built-in defaults in src/config.py.
+
+paths:
+  input_dir: input/pdfs
+  keywords_file: input/keywords.txt
+  output_dir: output
+  # extracted_dir: output/extracted   # defaults to <output_dir>/extracted
+  # results_dir: output/results       # defaults to <output_dir>/results
+
+ingest:
+  recursive: true          # look in subfolders of input_dir
+
+extract:
+  min_native_chars: 20     # fewer than this on a page -> OCR / empty
+  ocr_enabled: false       # OCR is a stub for now
+  ocr_language: eng
+  aggressive_rejoin: false # join lines that look broken even without a hyphen
+  boilerplate_edge_lines: 3 # lines checked at the top/bottom of each page
+  boilerplate_min_page_ratio: 0.5
+
+keywords:
+  fuzzy_threshold: 85      # default rapidfuzz partial_ratio for ~word rules
+
+match:
+  max_hits_per_page: 50    # cap per keyword per page
+  context_chars: 60         # +/- characters around each hit
+
+report:
+  formats: [json, csv, xlsx]
+  summary_sheet: true       # add a per-document summary sheet to the XLSX

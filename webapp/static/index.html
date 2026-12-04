@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PDF Text Extractor</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e1116; --panel: #161a21; --panel-2: #1c212b; --line: #2a3038;
+    --text: #e6e9ef; --muted: #939cab; --accent: #4f8cff; --ok: #37b978;
+    --bad: #ff6a6a; --warn: #e5b95c;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 20px 80px;
+    font: 15px/1.55 system-ui, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(1200px 600px at 50% -200px, #1a2331 0%, var(--bg) 60%);
+    color: var(--text);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.4px; }
+  header p { margin: 0 0 28px; color: var(--muted); max-width: 70ch; }
+  .grid { display: grid; gap: 20px; grid-template-columns: 1fr 1fr; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 20px;
+  }
+  .panel h2 { margin: 0 0 4px; font-size: 16px; }
+  .panel .hint { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .panel code { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
+
+  .drop {
+    border: 1.5px dashed var(--line); border-radius: 12px; padding: 26px 18px;
+    text-align: center; transition: border-color .15s, background .15s;
+  }
+  .drop.over { border-color: var(--accent); background: #16202f; }
+  .drop p { margin: 0 0 12px; color: var(--muted); }
+
+  button {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 16px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: #3b4553; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.link { background: none; border: 0; color: var(--muted); padding: 2px 6px; }
+  button.link:hover { color: var(--bad); }
+
+  .files { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
+  .files li {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 9px; padding: 7px 10px; font-size: 13.5px;
+  }
+  .files .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .files .size { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+
+  textarea, input[type="number"], input[type="text"] {
+    width: 100%; font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px;
+  }
+  textarea { font-family: var(--mono); font-size: 13px; resize: vertical; min-height: 180px; }
+  textarea:focus, input:focus { outline: 2px solid #24406b; outline-offset: 1px; }
+
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } }
+  .row label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+
+  .status { margin: 12px 0 0; font-size: 13px; color: var(--muted); min-height: 20px; }
+  .status.error { color: var(--bad); }
+
+  .results { margin-top: 28px; display: grid; gap: 16px; }
+  .summary {
+    display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: baseline;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px;
+  }
+  .summary .big { font-size: 22px; font-weight: 650; }
+  .summary .label { color: var(--muted); font-size: 13px; margin-left: 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip {
+    font-family: var(--mono); font-size: 12px; padding: 3px 9px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  button.chip { cursor: pointer; }
+  button.chip:hover:not(:disabled) { border-color: #3b4553; color: var(--text); }
+  .chip.active { border-color: var(--accent); background: #1d2b42; color: var(--text); }
+  .chip.off { opacity: .65; }
+  .filters {
+    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px 18px; font-size: 13.5px;
+  }
+  .filters b { font-family: var(--mono); }
+  .filters .hint { color: var(--muted); font-size: 12.5px; }
+
+  .doc { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .doc > .head {
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline;
+    padding: 13px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2);
+  }
+  .doc > .head .title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .doc > .head .meta { color: var(--muted); font-size: 12.5px; font-family: var(--mono); }
+  .doc.failed > .head .title { color: var(--bad); }
+  .doc .body { padding: 6px 18px 16px; }
+  .doc .note { margin: 10px 0 0; font-size: 13px; color: var(--warn); }
+  .doc .empty { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px;
+    text-transform: uppercase; letter-spacing: .05em;
+    padding: 10px 8px 6px; border-bottom: 1px solid var(--line);
+  }
+  td { padding: 8px; border-bottom: 1px solid #20252e; vertical-align: top; }
+  td.num { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+  td .form { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
+  td .ctx { color: var(--muted); font-size: 12.5px; }
+  mark { background: #2d4d7a; color: #fff; border-radius: 3px; padding: 0 2px; }
+  details { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+  details summary { cursor: pointer; }
+  details ul { margin: 8px 0 0; padding-left: 18px; }
+  details li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>PDF text extractor</h1>
+    <p>Upload the PDFs you have, type the keywords to look for, and see every page and position where they appear. Headers, footers and page numbers are stripped first so they can't produce false hits.</p>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>1. PDFs</h2>
+      <p class="hint">Nothing is uploaded anywhere: these files go to the local server on this computer.</p>
+      <div class="drop" id="drop">
+        <p>Drop PDF files here</p>
+        <button type="button" id="pick">Choose files…</button>
+        <input type="file" id="picker" accept="application/pdf,.pdf" multiple hidden />
+      </div>
+      <ul class="files" id="files"></ul>
+    </section>
+
+    <section class="panel">
+      <h2>2. Keywords</h2>
+      <p class="hint">
+        One per line. <code>word</code> exact whole word &middot;
+        <code>"two words"</code> phrase &middot;
+        <code>%word</code> inside a word too &middot;
+        <code>~word</code> fuzzy (typos) &middot;
+        <code>word ~5 word</code> near each other &middot;
+        <code>a | b</code> either spelling &middot;
+        <code>/regex/</code> regex &middot;
+        <code>!word</code> drop those pages. Lines starting with <code>#</code>
+        are comments.
+      </p>
+      <textarea id="keywords" spellcheck="false" placeholder="hydrogen
+&quot;fuel cell&quot;
+%hydrogen
+hydrogen ~3 storage
+hydrogen | H2
+/hydro[a-z]+/
+!hydrogenated"></textarea>
+
+      <div class="row">
+        <label>Fuzzy threshold <input type="number" id="threshold" min="0" max="100" step="1" value="85" /></label>
+        <label>Max hits per page <input type="number" id="maxHits" min="1" max="500" step="1" value="50" /></label>
+        <label>Context characters <input type="number" id="context" min="0" max="400" step="10" value="60" /></label>
+      </div>
+
+      <button type="button" class="primary" id="run">Extract keywords</button>
+      <p class="status" id="status"></p>
+    </section>
+  </div>
+
+  <section class="results" id="results"></section>
+</div>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const files = [];
+let lastReport = null;
+let activeKeyword = null;
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function renderFiles() {
+  const list = $("files");
+  list.innerHTML = "";
+  files.forEach((file, index) => {
+    const item = document.createElement("li");
+    item.innerHTML =
+      '<span class="name">' + escapeHtml(file.name) + "</span>" +
+      '<span class="size">' + formatSize(file.size) + "</span>";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "link";
+    remove.textContent = "remove";
+    remove.addEventListener("click", () => {
+      files.splice(index, 1);
+      renderFiles();
+    });
+    item.appendChild(remove);
+    list.appendChild(item);
+  });
+}
+
+function addFiles(incoming) {
+  for (const file of incoming) {
+    if (!/\.pdf$/i.test(file.name)) continue;
+    const duplicate = files.some((other) => other.name === file.name && other.size === file.size);
+    if (duplicate) continue;
+    files.push(file);
+  }
+  renderFiles();
+}
+
+function setStatus(text, isError) {
+  const status = $("status");
+  status.textContent = text || "";
+  status.className = "status" + (isError ? " error" : "");
+}
+
+function toBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunk));
+      }
+      resolve(btoa(binary));
+    };
+    reader.onerror = () => reject(reader.error || new Error("could not read " + file.name));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function numberField(id, fallback, minimum, maximum) {
+  const value = Number.parseInt($(id).value, 10);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function highlight(context, form) {
+  const text = escapeHtml(context || "");
+  if (!form) return text;
+  const needle = escapeHtml(form);
+  const index = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (index === -1) return text;
+  return text.slice(0, index) + "<mark>" + text.slice(index, index + needle.length) + "</mark>" + text.slice(index + needle.length);
+}
+
+function keywordHits(raw) {
+  let total = 0;
+  (lastReport.documents || []).forEach((doc) => {
+    (doc.matches || []).forEach((match) => {
+      if (match.keyword === raw) total += 1;
+    });
+  });
+  return total;
+}
+
+function visibleMatches(doc) {
+  const all = doc.matches || [];
+  if (activeKeyword === null) return all;
+  return all.filter((match) => match.keyword === activeKeyword);
+}
+
+function filterBar() {
+  const bar = document.createElement("div");
+  bar.className = "filters";
+  const shown = keywordHits(activeKeyword);
+  const total = (lastReport.totals || {}).matches || 0;
+  bar.innerHTML =
+    '<span>Showing <b>' + shown + '</b> of ' + total + ' hit(s) for ' +
+    '<b>' + escapeHtml(activeKeyword) + '</b></span>' +
+    '<span class="hint">Hits are capped per page by the settings above, so a very repetitive word may have more.</span>';
+
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "link";
+  clear.textContent = "show all keywords";
+  clear.addEventListener("click", () => {
+    activeKeyword = null;
+    renderResults();
+  });
+  bar.appendChild(clear);
+  return bar;
+}
+
+function docCard(doc) {
+  const card = document.createElement("section");
+  card.className = "doc" + (doc.error ? " failed" : "");
+
+  const matches = visibleMatches(doc);
+  const hits = matches.length;
+  const meta = doc.error
+    ? "failed"
+    : doc.page_count + " page(s) &middot; " + hits + " hit(s)";
+
+  const head = document.createElement("div");
+  head.className = "head";
+  head.innerHTML =
+    '<span class="title">' + escapeHtml(doc.file || doc.doc_id) + "</span>" +
+    '<span class="meta">' + meta + "</span>";
+  card.appendChild(head);
+
+  const body = document.createElement("div");
+  body.className = "body";
+
+  if (doc.error) {
+    const note = document.createElement("p");
+    note.className = "note";
+    note.textContent = doc.error;
+    body.appendChild(note);
+  } else if (!hits) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "No keyword was found in this document.";
+    body.appendChild(empty);
+  } else {
+    const table = document.createElement("table");
+    const rows = matches
+      .map((match) =>
+        "<tr>" +
+        '<td class="num">' + match.page + "</td>" +
+        '<td><span class="form">' + escapeHtml(match.keyword) + "</span></td>" +
+        '<td class="num">' + match.score + "</td>" +
+        '<td><span class="form">' + escapeHtml(match.matched_form) + "</span>" +
+        '<div class="ctx">' + highlight(match.context, match.matched_form) + "</div></td>" +
+        "</tr>")
+      .join("");
+    table.innerHTML =
+      "<thead><tr><th>Page</th><th>Keyword</th><th>Score</th><th>Found &amp; context</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody>";
+    body.appendChild(table);
+  }
+
+  const warnings = doc.warnings || [];
+  if (warnings.length) {
+    const details = document.createElement("details");
+    details.innerHTML =
+      "<summary>" + warnings.length + " note(s)</summary><ul>" +
+      warnings.map((warning) => "<li>" + escapeHtml(warning) + "</li>").join("") +
+      "</ul>";
+    body.appendChild(details);
+  }
+
+  card.appendChild(body);
+  return card;
+}
+
+function render(data) {
+  lastReport = data;
+  activeKeyword = null;
+  renderResults();
+}
+
+function renderResults() {
+  const results = $("results");
+  results.innerHTML = "";
+  if (!lastReport) return;
+
+  const totals = lastReport.totals || {};
+  const summary = document.createElement("div");
+  summary.className = "summary";
+  summary.innerHTML =
+    '<div><span class="big">' + (totals.documents || 0) + '</span><span class="label">documents</span></div>' +
+    '<div><span class="big">' + (totals.pages || 0) + '</span><span class="label">pages</span></div>' +
+    '<div><span class="big">' + (totals.matches || 0) + '</span><span class="label">hits</span></div>' +
+    '<div><span class="big">' + (totals.failed || 0) + '</span><span class="label">failed</span></div>' +
+    '<div style="flex-basis:100%"><div class="chips" id="chips"></div></div>';
+  results.appendChild(summary);
+
+  const chips = summary.querySelector("#chips");
+  (lastReport.keywords || []).forEach((keyword) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    if (keyword.exclude) {
+      chip.classList.add("off");
+      chip.disabled = true;
+      chip.title = "exclusion rule: every page it matches is dropped from the run";
+      chip.innerHTML = "<b>" + escapeHtml(keyword.raw) + "</b> drops pages";
+    } else {
+      const count = keywordHits(keyword.raw);
+      chip.title =
+        count + " hit(s), mode " + keyword.mode + " - click to show only these";
+      chip.innerHTML =
+        "<b>" + escapeHtml(keyword.raw) + "</b> " + count + " " +
+        escapeHtml(keyword.mode);
+      if (keyword.raw === activeKeyword) chip.classList.add("active");
+      chip.addEventListener("click", () => {
+        activeKeyword = keyword.raw === activeKeyword ? null : keyword.raw;
+        renderResults();
+      });
+    }
+    chips.appendChild(chip);
+  });
+
+  if (activeKeyword !== null) results.appendChild(filterBar());
+
+  let shown = 0;
+  (lastReport.documents || []).forEach((doc) => {
+    if (!doc.error && activeKeyword !== null && visibleMatches(doc).length === 0) {
+      return;
+    }
+    results.appendChild(docCard(doc));
+    shown += 1;
+  });
+
+  if (!shown) {
+    const empty = document.createElement("div");
+    empty.className = "summary";
+    empty.textContent =
+      activeKeyword === null
+        ? "No document was read."
+        : "No hit for " + activeKeyword + " in this run.";
+    results.appendChild(empty);
+  }
+}
+
+async function run() {
+  const keywords = $("keywords").value;
+  if (!keywords.trim()) return setStatus("Type at least one keyword.", true);
+  if (!files.length) return setStatus("Add at least one PDF.", true);
+
+  $("run").disabled = true;
+  try {
+    const payloadFiles = [];
+    for (let index = 0; index < files.length; index += 1) {
+      setStatus("Reading " + files[index].name + " (" + (index + 1) + "/" + files.length + ")…");
+      payloadFiles.push({ name: files[index].name, data: await toBase64(files[index]) });
+    }
+
+    setStatus("Extracting…");
+    const response = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        keywords,
+        files: payloadFiles,
+        fuzzy_threshold: numberField("threshold", 85, 0, 100),
+        max_hits_per_page: numberField("maxHits", 50, 1, 500),
+        context_chars: numberField("context", 60, 0, 400),
+      }),
+    });
+
+    const report = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error((report && report.error) || "the server answered " + response.status);
+    }
+    if (!report) throw new Error("the server returned something that is not JSON");
+
+    render(report);
+    const totals = report.totals || {};
+    setStatus(
+      totals.matches + " hit(s) in " + totals.documents + " document(s)" +
+      (totals.failed ? ", " + totals.failed + " failed" : "") + "."
+    );
+  } catch (error) {
+    setStatus(error.message || String(error), true);
+  } finally {
+    $("run").disabled = false;
+  }
+}
+
+const drop = $("drop");
+$("pick").addEventListener("click", () => $("picker").click());
+$("picker").addEventListener("change", (event) => {
+  addFiles(event.target.files);
+  event.target.value = "";
+});
+["dragenter", "dragover"].forEach((type) =>
+  drop.addEventListener(type, (event) => {
+    event.preventDefault();
+    drop.classList.add("over");
+  })
+);
+["dragleave", "drop"].forEach((type) =>
+  drop.addEventListener(type, (event) => {
+    event.preventDefault();
+    drop.classList.remove("over");
+  })
+);
+drop.addEventListener("drop", (event) => {
+  if (event.dataTransfer) addFiles(event.dataTransfer.files);
+});
+$("run").addEventListener("click", run);
+</script>
+</body>
+</html>
