@@ -80,6 +80,7 @@
     <div class="mode-pick">
       <div class="segmented" role="radiogroup" aria-label="Mode">
         <label><input type="radio" name="mode" value="ai" checked /><span>AI Mode</span></label>
+        <label><input type="radio" name="mode" value="nlp" /><span>NLP Mode</span></label>
         <label><input type="radio" name="mode" value="manual" /><span>Manual Mode</span></label>
       </div>
       <p class="muted" id="modeHelp"></p>
@@ -92,7 +93,7 @@
         <label>Most hits per page <input type="number" id="maxHits" min="1" max="500" step="1" value="50" /></label>
         <label>Surrounding characters <input type="number" id="context" min="0" max="400" step="10" value="60" /></label>
       </div>
-      <p class="fine">The per-page limit applies to Manual Mode. AI Mode always uses 500.</p>
+      <p class="fine">The per-page limit applies to Manual Mode. AI and NLP Modes always use 500.</p>
     </details>
 
     <div class="forward">
@@ -112,6 +113,7 @@
       <div class="result-tools">
         <div class="segmented" id="modeSwitch">
           <button type="button" data-mode="ai">AI</button>
+          <button type="button" data-mode="nlp">NLP</button>
           <button type="button" data-mode="manual">Manual</button>
         </div>
         <button type="button" class="btn" id="newSearch">Edit search</button>
@@ -129,10 +131,10 @@
           <button type="button" class="btn large" id="stop" hidden>Stop</button>
         </div>
       </div>
+      <div id="aiOnly">
       <progress id="bar" max="1" value="0" hidden></progress>
       <p class="status" id="contractStatus" role="status"></p>
       <details class="quiet" id="problems" hidden><summary>What went wrong</summary><p id="problemList"></p></details>
-      <p class="note" id="contractNote" hidden></p>
       <details class="quiet">
         <summary>Privacy and technical details</summary>
         <p>Only the clauses containing your keywords are sent to the AI service. On free plans the
@@ -140,6 +142,8 @@
           This tool helps you find and review wording. It is not legal advice.</p>
         <p id="technical"></p>
       </details>
+      </div>
+      <p class="note" id="contractNote" hidden></p>
     </section>
 
     <section id="results"></section>

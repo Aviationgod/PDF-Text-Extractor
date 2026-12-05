@@ -76,6 +76,18 @@ not supported in AI Mode's intended use, a keyword search cannot find wording
 that avoids your keywords, accuracy has not been measured, and this is not legal
 advice.
 
+## NLP Mode (experimental)
+
+Choose **NLP Mode** to have the clauses judged by language rules on your own
+computer: no key, no quota, nothing sent anywhere, and instant. Each result says
+which words decided it ("shall provide applies to Package Supplier"). The rules
+look at drafting words (shall, must not, may, means), whether the keyword is only
+part of a referenced document's title or an example, and lists and tables.
+
+It is less discerning than AI Mode. Doubtful cases, including most table and
+list entries, are marked **Please check** and not set aside. Its accuracy has not
+been measured against human judgement.
+
 ## Topic filter (in Manual Mode, optional)
 
 After extracting, the web UI can judge **each hit** against your topic as

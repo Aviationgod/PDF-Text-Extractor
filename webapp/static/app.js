@@ -32,7 +32,7 @@ $("theme").addEventListener("click", () => {
 });
 showTheme();
 
-// Keep the pressed colour long enough to be seen after a quick click.
+// Keep the pressed shrink long enough to be seen after a quick click.
 document.addEventListener("click", (event) => {
   const button = event.target.closest(".btn, .theme");
   if (!button) return;
@@ -261,7 +261,7 @@ async function run() {
         files: payloadFiles,
         fuzzy_threshold: numberField("threshold", 85, 0, 100),
         // AI Mode must not lose occurrences to the per-page cap.
-        max_hits_per_page: currentMode() === "ai" ? 500 : numberField("maxHits", 50, 1, 500),
+        max_hits_per_page: currentMode() !== "manual" ? 500 : numberField("maxHits", 50, 1, 500),
         context_chars: numberField("context", 60, 0, 400),
       }),
     });
@@ -371,7 +371,7 @@ function renderResults() {
   const results = $("results");
   results.innerHTML = "";
   if (!lastReport) return;
-  if (currentMode() === "ai") return renderContract(results);
+  if (currentMode() !== "manual") return renderContract(results);
 
   const toolbar = document.createElement("div");
   toolbar.className = "toolbar";

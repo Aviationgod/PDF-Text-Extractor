@@ -193,7 +193,7 @@ def start_classify(payload: dict) -> dict:
     return _start(providers, work)
 
 
-def _clauses(payload: dict) -> list[Clause]:
+def run_clauses(payload: dict) -> list[Clause]:
     if not isinstance(payload, dict):
         raise AiError(400, "expected a JSON object")
     run_id = payload.get("run_id")
@@ -210,7 +210,7 @@ def _contract_cache() -> Cache:
 
 def contract_plan(payload: dict) -> dict:
     """The clauses found and what analysing them would cost. Sends nothing."""
-    clauses = _clauses(payload)
+    clauses = run_clauses(payload)
     providers = configured_providers()
     limits = review.load_limits()
     return {
@@ -234,7 +234,7 @@ def contract_plan(payload: dict) -> dict:
 
 def contract_analyse(payload: dict) -> dict:
     """Start analysing, either everything or just the clause ids in ``only``."""
-    clauses = _clauses(payload)
+    clauses = run_clauses(payload)
     if "only" in payload:
         ids = payload["only"]
         if not isinstance(ids, list):

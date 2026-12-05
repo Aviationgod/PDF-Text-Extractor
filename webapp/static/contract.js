@@ -13,7 +13,7 @@ const VERDICT_NAMES = {
   contents: "Contents line", heading: "Heading",
 };
 const REASONS = [
-  ["PASSING_MENTION", "Passing mentions, according to the AI"],
+  ["PASSING_MENTION", "Passing mentions"],
   ["contents", "Table of contents"],
   ["heading", "Headings"],
   ["moved", "Set aside by you"],
@@ -21,22 +21,34 @@ const REASONS = [
 const TABS = [["results", "Contract terms"], ["aside", "Set aside"], ["pending", "Not checked"]];
 const MODE_HELP = {
   ai: "Shows where your keywords are used as contract terms.",
+  nlp: "The same, judged by language rules on this computer. Free and instant, less discerning.",
   manual: "Shows every keyword hit. No AI is used.",
 };
 
 const con = {};
 
+function emptyAnswers() {
+  return { verdicts: {}, analysed: false, moved: new Map() };
+}
+
+// The answers belonging to the mode on screen.
+function answers() {
+  return con.answers[currentMode() === "nlp" ? "nlp" : "ai"];
+}
+
 function clearContract(runId) {
   Object.assign(con, {
-    runId, plan: null, loading: false, verdicts: {}, analysed: false, jobId: null, busy: false,
-    moved: new Map(), keyword: null, type: null, tab: "results", lastRun: "",
+    runId, plan: null, loading: false, jobId: null, busy: false, judging: false,
+    keyword: null, type: null, tab: "results", lastRun: "", shownMode: null,
+    // AI Mode and NLP Mode each keep their own answers and your moves.
+    answers: { ai: emptyAnswers(), nlp: emptyAnswers() },
   });
 }
-clearContract(null);
-
 function currentMode() {
   return document.querySelector('input[name="mode"]:checked').value;
 }
+
+clearContract(null);
 
 function contractStatus(text, isError) {
   const status = $("contractStatus");
@@ -65,9 +77,18 @@ function applyMode() {
   $("modeHelp").textContent = MODE_HELP[mode];
   document.querySelectorAll("#modeSwitch button").forEach((button) =>
     button.classList.toggle("on", button.dataset.mode === mode));
-  $("contractPanel").hidden = !(mode === "ai" && lastReport);
+  $("contractPanel").hidden = !(mode !== "manual" && lastReport);
   $("aiPanel").hidden = !(mode === "manual" && hits);
-  if (mode === "ai" && lastReport && !con.plan) loadPlan();
+  if (mode !== "manual" && mode !== con.shownMode) {
+    Object.assign(con, { shownMode: mode, tab: "results", type: null });
+  }
+  if (mode !== "manual" && lastReport) {
+    if (!con.plan) loadPlan();
+    else {
+      updatePanel();
+      if (mode === "nlp") judgeByRules();
+    }
+  }
   renderResults();
 }
 
@@ -81,12 +102,45 @@ async function loadPlan() {
     con.plan = plan;
     if (!plan.clauses.some((clause) => !clause.rule)) con.tab = "aside";
     updatePanel();
-    if (currentMode() === "ai") renderResults();
+    if (currentMode() === "nlp") judgeByRules();
+    if (currentMode() !== "manual") renderResults();
   } catch (error) {
     if (runId === con.runId) contractStatus(error.message || String(error), true);
   } finally {
     if (runId === con.runId) con.loading = false;
   }
+}
+
+// NLP Mode costs nothing, so it runs as soon as it is chosen.
+async function judgeByRules() {
+  const runId = con.runId;
+  const mine = con.answers.nlp;
+  if (!con.plan || mine.analysed || con.judging) return;
+  con.judging = true;
+  try {
+    const result = await api("/api/nlp/analyse", { run_id: runId });
+    if (runId !== con.runId) return;
+    Object.assign(mine, { verdicts: result.verdicts, analysed: true });
+    updatePanel();
+    if (currentMode() === "nlp") renderResults();
+  } catch (error) {
+    if (runId === con.runId) $("estimateSub").textContent = error.message || String(error);
+  } finally {
+    if (runId === con.runId) con.judging = false;
+  }
+}
+
+function rulesPanel() {
+  const clauses = con.plan.clauses;
+  const candidates = clauses.filter((clause) => !clause.rule).length;
+  const terms = clauses.filter((clause) => sectionOf(clause) === "results").length;
+  const unsure = clauses.filter((clause) => statusOf(clause) === "UNCERTAIN").length;
+  if (!clauses.length) return ["No keyword found", "Try different words with Edit search."];
+  if (!candidates) return ["Nothing to analyse", "Your keywords appear only in headings or contents lines."];
+  if (!answers().analysed) return ["Reading the clauses…", ""];
+  return [plural(terms, "clause") + " to read",
+    "Judged by language rules on this computer. Nothing was sent anywhere." +
+    (unsure ? " " + unsure + " marked Please check." : "") + " Look through Set aside too."];
 }
 
 function duration(seconds) {
@@ -104,6 +158,8 @@ function pendingIds() {
 function updatePanel() {
   const plan = con.plan;
   const button = $("analyse");
+  const byRules = currentMode() === "nlp";
+  $("aiOnly").hidden = byRules;
   $("stop").hidden = !con.busy;
   button.disabled = !plan;
   $("contractNote").hidden = true;
@@ -115,11 +171,30 @@ function updatePanel() {
     return;
   }
 
+  const unread = (lastReport.documents || []).filter((doc) => doc.error ||
+    (doc.warnings || []).some((w) => w.includes("native text") || w.includes("stopped after")));
+  const missing = unread.length
+    ? ["Some pages or hits may be missing in " +
+      unread.map((doc) => doc.file || doc.doc_id).join(", ") + ". Switch to Manual to see the notes."]
+    : [];
+  const showNotes = (notes) => {
+    $("contractNote").textContent = notes.join(" ");
+    $("contractNote").hidden = !notes.length;
+  };
+  if (byRules) {
+    button.hidden = true;
+    $("stop").hidden = true;
+    const [heading, detail] = rulesPanel();
+    $("estimate").textContent = heading;
+    $("estimateSub").textContent = detail;
+    return showNotes(missing);
+  }
+
   const cost = plan.estimate;
   const candidates = plan.clauses.filter((clause) => !clause.rule).length;
   const pending = pendingIds().length;
   button.hidden = con.busy || !pending;
-  button.textContent = con.analysed
+  button.textContent = answers().analysed
     ? "Check the remaining " + pending
     : cost.to_analyse ? "Start analysis" : "Show saved results";
 
@@ -134,7 +209,7 @@ function updatePanel() {
   } else if (con.busy) {
     title = "Checking your clauses";
     sub = "You can stop at any time. Finished work is kept.";
-  } else if (con.analysed) {
+  } else if (answers().analysed) {
     const terms = plan.clauses.filter((clause) => sectionOf(clause) === "results").length;
     title = plural(terms, "clause") + " to read";
     sub = (candidates - pending) + " of " + candidates + " checked" +
@@ -161,21 +236,14 @@ function updatePanel() {
     notes.push("This is more than one day's free allowance. The analysis will stop when it runs out. " +
       "Run the same file and keywords later to continue.");
   }
-  const unread = (lastReport.documents || []).filter((doc) => doc.error ||
-    (doc.warnings || []).some((w) => w.includes("native text") || w.includes("stopped after")));
-  if (unread.length) {
-    notes.push("Some pages or hits may be missing in " +
-      unread.map((doc) => doc.file || doc.doc_id).join(", ") + ". Switch to Manual to see the notes.");
-  }
-  $("contractNote").textContent = notes.join(" ");
-  $("contractNote").hidden = !notes.length;
+  showNotes(notes.concat(missing));
 }
 
 async function analyse() {
   if (con.busy || !con.plan) return;
   const runId = con.runId;
   const body = { run_id: runId };
-  if (con.analysed) body.only = pendingIds();
+  if (con.answers.ai.analysed) body.only = pendingIds();
   const seconds = con.plan.estimate.seconds;
   con.busy = true;
   updatePanel();
@@ -218,17 +286,17 @@ async function analyse() {
       con.jobId = null;
       bar.hidden = true;
       updatePanel();
-      if (currentMode() === "ai") renderResults();
+      if (currentMode() !== "manual") renderResults();
     }
   }
 }
 
 function finishAnalysis(result) {
   Object.entries(result.verdicts).forEach(([id, verdict]) => {
-    const earlier = con.verdicts[id];
-    if (verdict.verdict !== "NOT_ANALYSED" || !earlier) con.verdicts[id] = verdict;
+    const earlier = con.answers.ai.verdicts[id];
+    if (verdict.verdict !== "NOT_ANALYSED" || !earlier) con.answers.ai.verdicts[id] = verdict;
   });
-  con.analysed = true;
+  con.answers.ai.analysed = true;
   con.tab = "results";
   const all = Object.values(result.verdicts);
   const missed = all.filter((v) => v.verdict === "NOT_ANALYSED").length;
@@ -254,12 +322,12 @@ async function refreshEstimate(runId) {
 
 function statusOf(clause) {
   if (clause.rule) return clause.rule;
-  const verdict = con.verdicts[clause.id];
+  const verdict = answers().verdicts[clause.id];
   return verdict ? verdict.verdict : "NOT_ANALYSED";
 }
 
 function sectionOf(clause) {
-  const moved = con.moved.get(clause.id);
+  const moved = answers().moved.get(clause.id);
   if (moved) return moved;
   const status = statusOf(clause);
   if (status === "CONTRACT_TERM" || status === "UNCERTAIN") return "results";
@@ -291,7 +359,8 @@ function marked(clause) {
 
 function clauseRow(clause) {
   const section = sectionOf(clause);
-  const verdict = con.verdicts[clause.id];
+  const verdict = answers().verdicts[clause.id];
+  const byRules = currentMode() === "nlp";
   const status = statusOf(clause);
   const row = document.createElement("article");
   row.className = "clause";
@@ -303,7 +372,7 @@ function clauseRow(clause) {
   if ((lastReport.documents || []).length > 1) {
     meta.push("<span>" + escapeHtml(fileName(clause.doc_id)) + "</span>");
   }
-  if (con.moved.has(clause.id)) meta.push("<span>Moved by you</span>");
+  if (answers().moved.has(clause.id)) meta.push("<span>Moved by you</span>");
 
   // Long clauses start folded, unless that would hide the first keyword.
   const long = clause.text.length > 380 && Math.min(...clause.hits.map((h) => h.start)) < 220;
@@ -321,8 +390,8 @@ function clauseRow(clause) {
     (where.length ? '<p class="where">' + where.join(" <i>›</i> ") + "</p>" : "") +
     '<p class="wording' + (long ? " clamp" : "") + '">' + marked(clause) + "</p>" +
     (long ? '<button type="button" class="more">Show full clause</button>' : "") +
-    (verdict && verdict.summary ? '<p class="says"><b>AI</b>' + escapeHtml(verdict.summary) + "</p>" : "") +
-    (verdict && clause.trimmed ? '<p class="says">The AI saw only parts of this long clause.</p>' : "") +
+    (verdict && verdict.summary ? '<p class="says"><b>' + (byRules ? "Why" : "AI") + "</b>" + escapeHtml(verdict.summary) + "</p>" : "") +
+    (verdict && clause.trimmed && !byRules ? '<p class="says">The AI saw only parts of this long clause.</p>' : "") +
     "</div>";
 
   const more = row.querySelector(".more");
@@ -336,12 +405,13 @@ function clauseRow(clause) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "btn small move";
-    button.textContent = con.moved.has(clause.id)
+    button.textContent = answers().moved.has(clause.id)
       ? "Undo move"
       : section === "aside" ? "Move to results" : "Set aside";
     button.addEventListener("click", () => {
-      if (con.moved.has(clause.id)) con.moved.delete(clause.id);
-      else con.moved.set(clause.id, section === "aside" ? "results" : "aside");
+      const moved = answers().moved;
+      if (moved.has(clause.id)) moved.delete(clause.id);
+      else moved.set(clause.id, section === "aside" ? "results" : "aside");
       updatePanel();
       renderResults();
     });
@@ -363,9 +433,9 @@ function renderContract(results) {
   const clauses = con.plan.clauses;
   const nothingToCheck = !clauses.some((clause) => !clause.rule);
   // Before an analysis there is only one thing to do, so show nothing else.
-  if (!con.analysed && !con.moved.size && !nothingToCheck) return;
+  if (!answers().analysed && !answers().moved.size && !nothingToCheck) return;
 
-  const typeOf = (clause) => (con.verdicts[clause.id] || {}).type;
+  const typeOf = (clause) => (answers().verdicts[clause.id] || {}).type;
   const shown = clauses.filter((c) => !con.keyword || keywordsOf(c).includes(con.keyword));
   const inSection = (name) => shown.filter((c) => sectionOf(c) === name);
   if (con.tab === "pending" && !clauses.some((c) => sectionOf(c) === "pending")) con.tab = "results";
@@ -424,7 +494,7 @@ function renderContract(results) {
     const some = inSection("aside");
     if (!some.length) results.appendChild(sheet([], "Nothing has been set aside."));
     REASONS.forEach(([reason, label]) => {
-      const group = some.filter((c) => (con.moved.has(c.id) ? "moved" : statusOf(c)) === reason);
+      const group = some.filter((c) => (answers().moved.has(c.id) ? "moved" : statusOf(c)) === reason);
       if (!group.length) return;
       const box = sheet(group, "");
       box.insertAdjacentHTML("afterbegin", '<h3 class="group-title">' + label + " (" + group.length + ")</h3>");
@@ -442,17 +512,17 @@ function renderContract(results) {
 function exportClauses() {
   const places = { results: "contract terms", aside: "set aside", pending: "not checked" };
   const rows = [["file", "page", "clause", "location", "list_items", "keywords", "section", "verdict", "type",
-    "binds", "ai_summary", "moved_by_user", "clause_text", "model"]];
+    "binds", "explanation", "moved_by_user", "clause_text", "model"]];
   con.plan.clauses.forEach((clause) => {
-    const verdict = con.verdicts[clause.id] || {};
+    const verdict = answers().verdicts[clause.id] || {};
     const status = statusOf(clause);
     rows.push([fileName(clause.doc_id), clause.page, clause.number || clause.section,
       clause.path.join(" > "), clause.items.join(" "),
       keywordsOf(clause).join("; "), places[sectionOf(clause)],
       VERDICT_NAMES[status] || status, TYPE_NAMES[verdict.type] || "", verdict.binds,
-      verdict.summary, con.moved.has(clause.id) ? "yes" : "", clause.text, verdict.model]);
+      verdict.summary, answers().moved.has(clause.id) ? "yes" : "", clause.text, verdict.model]);
   });
-  saveCsv(rows, "contract-clauses.csv");
+  saveCsv(rows, currentMode() === "nlp" ? "contract-clauses-nlp.csv" : "contract-clauses.csv");
 }
 
 $("analyse").addEventListener("click", analyse);
