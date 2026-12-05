@@ -55,6 +55,7 @@ ASSETS = {
     "/app.js": "text/javascript; charset=utf-8",
     "/ai.js": "text/javascript; charset=utf-8",
     "/contract.js": "text/javascript; charset=utf-8",
+    "/segmented.js": "text/javascript; charset=utf-8",
 }
 
 # Guards on what one request may contain. The body is base64, so a 120 MB

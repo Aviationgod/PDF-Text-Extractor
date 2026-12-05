@@ -374,6 +374,7 @@ function renderContract(results) {
   top.className = "toolbar";
   const tabs = document.createElement("div");
   tabs.className = "segmented";
+  tabs.id = "resultTabs";
   TABS.forEach(([name, label]) => {
     if (name === "pending" && !clauses.some((c) => sectionOf(c) === "pending")) return;
     const tab = document.createElement("button");
