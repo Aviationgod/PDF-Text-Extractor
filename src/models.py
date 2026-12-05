@@ -96,6 +96,16 @@ class PageText:
     original: str = ""
 
 
+@dataclass(frozen=True)
+class LineStyle:
+    """How one visual line of a page is set, as read from the PDF."""
+
+    text: str
+    size: float  # largest-share font size, in points
+    bold: float  # share of the letters set in bold, 0 to 1
+    lead: str = ""  # the bold words the line opens with, if only it opens bold
+
+
 @dataclass
 class LoadedPdf:
     """One PDF's raw pages, as read by ``src/ingest/loader.py``.
@@ -112,6 +122,9 @@ class LoadedPdf:
     pages: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    # Per page, the formatting of each line; empty when it could not be read.
+    styles: list[list[LineStyle]] = field(default_factory=list)
+    outline: list[str] = field(default_factory=list)  # bookmark titles
 
     @property
     def ok(self) -> bool:
@@ -161,6 +174,9 @@ class DocResult:
     error: str | None = None
     # Cleaned page text, one string per page; AI Mode rebuilds clauses from it.
     page_texts: list[str] = field(default_factory=list)
+    # Formatting and bookmarks, used to find the headings.
+    line_styles: list[list[LineStyle]] = field(default_factory=list)
+    outline: list[str] = field(default_factory=list)
 
 
 @dataclass

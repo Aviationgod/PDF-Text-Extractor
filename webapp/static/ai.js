@@ -303,7 +303,7 @@ $("suggest").addEventListener("click", async () => {
   const empty = result.keywords.every((entry) => !entry.meanings.length);
   aiStatus(
     (empty ? "No meanings came back." : "Tick the meanings you want, then press Filter hits.") +
-    problemText(result), empty);
+    (empty ? problemText(result) : ""), empty);
 });
 
 $("classify").addEventListener("click", async () => {
@@ -339,7 +339,8 @@ function report(result) {
   const saved = Object.values(result.verdicts).filter((verdict) => verdict.cached).length;
   aiStatus(
     (all.length - missed) + " of " + all.length + " hit(s) judged using " + result.requests +
-    " request(s) this time, " + saved + " from saved answers." + problemText(result), missed > 0);
+    " request(s) this time, " + saved + " from saved answers." +
+    (missed ? problemText(result) : ""), missed > 0);
   renderResults();
 }
 

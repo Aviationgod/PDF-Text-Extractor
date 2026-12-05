@@ -234,12 +234,17 @@ function finishAnalysis(result) {
   const missed = all.filter((v) => v.verdict === "NOT_ANALYSED").length;
   const saved = all.filter((v) => v.cached).length;
   con.lastRun = "Last run: " + plural(result.requests, "request") + ", " + saved + " answers reused.";
+  // A passing error that a retry got past is only a technical detail.
+  if (!missed && result.problems.length) {
+    con.lastRun += " Recovered from: " + result.problems.join(" | ");
+  }
+  updatePanel();
   contractStatus(
     missed
       ? (result.stopped ? "Stopped. " : "") + plural(missed, "clause") + " not checked yet. You can try them again."
       : "",
     missed > 0 && !result.stopped);
-  showProblems(problemText(result).trim());
+  showProblems(missed ? problemText(result).trim() : "");
 }
 
 async function refreshEstimate(runId) {
@@ -295,7 +300,6 @@ function clauseRow(clause) {
   const meta = ['<span class="pill ' + status + '">' +
     escapeHtml(status === "CONTRACT_TERM" && type ? type : VERDICT_NAMES[status]) + "</span>"];
   if (verdict && verdict.binds) meta.push("<span>" + escapeHtml(verdict.binds) + "</span>");
-  if (clause.heading) meta.push("<span>" + escapeHtml(clause.heading) + "</span>");
   if ((lastReport.documents || []).length > 1) {
     meta.push("<span>" + escapeHtml(fileName(clause.doc_id)) + "</span>");
   }
@@ -303,10 +307,18 @@ function clauseRow(clause) {
 
   // Long clauses start folded, unless that would hide the first keyword.
   const long = clause.text.length > 380 && Math.min(...clause.hits.map((h) => h.start)) < 220;
+  // The big label is the clause or section number; without one, the page.
+  const own = clause.number || clause.section;
+  const number = /^\d/.test(own) ? own : "";
+  const where = clause.path.map(escapeHtml);
+  if (clause.items.length) {
+    where.push((clause.items.length > 1 ? "items " : "item ") + escapeHtml(clause.items.join(", ")));
+  }
   row.innerHTML =
-    '<div class="rail"><strong>' + escapeHtml(clause.number || String(clause.page)) + "</strong><span>" +
-    (clause.number ? "page " + clause.page : "page") + "</span></div><div>" +
+    '<div class="rail"><strong>' + escapeHtml(number || String(clause.page)) + "</strong><span>" +
+    (number ? "page " + clause.page : "page") + "</span></div><div>" +
     '<div class="meta">' + meta.join("") + "</div>" +
+    (where.length ? '<p class="where">' + where.join(" <i>›</i> ") + "</p>" : "") +
     '<p class="wording' + (long ? " clamp" : "") + '">' + marked(clause) + "</p>" +
     (long ? '<button type="button" class="more">Show full clause</button>' : "") +
     (verdict && verdict.summary ? '<p class="says"><b>AI</b>' + escapeHtml(verdict.summary) + "</p>" : "") +
@@ -428,12 +440,13 @@ function renderContract(results) {
 
 function exportClauses() {
   const places = { results: "contract terms", aside: "set aside", pending: "not checked" };
-  const rows = [["file", "page", "clause", "heading", "keywords", "section", "verdict", "type",
+  const rows = [["file", "page", "clause", "location", "list_items", "keywords", "section", "verdict", "type",
     "binds", "ai_summary", "moved_by_user", "clause_text", "model"]];
   con.plan.clauses.forEach((clause) => {
     const verdict = con.verdicts[clause.id] || {};
     const status = statusOf(clause);
-    rows.push([fileName(clause.doc_id), clause.page, clause.number, clause.heading,
+    rows.push([fileName(clause.doc_id), clause.page, clause.number || clause.section,
+      clause.path.join(" > "), clause.items.join(" "),
       keywordsOf(clause).join("; "), places[sectionOf(clause)],
       VERDICT_NAMES[status] || status, TYPE_NAMES[verdict.type] || "", verdict.binds,
       verdict.summary, con.moved.has(clause.id) ? "yes" : "", clause.text, verdict.model]);

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pymupdf
 
-from src.models import LoadedPdf
+from src.models import LineStyle, LoadedPdf
 
 # A doc_id is also used as a file name (XLSX/CSV/JSON per document), so cut it
 # down to characters that are safe on Windows, macOS and in a browser download.
@@ -64,8 +64,58 @@ def doc_id_for(path: str | Path, root: str | Path | None = None) -> str:
     return slug
 
 
-def _read_native(path: Path, warnings: list[str]) -> tuple[int, list[str]]:
+def _line_styles(page) -> list[LineStyle]:
+    """Each visual line of a page with its font size and how much is bold.
+
+    Pieces that sit side by side (a clause number set apart from its title)
+    count as one line, the way ``get_text("text", sort=True)`` reads them.
+    """
+    spans = [
+        span
+        for block in page.get_text("dict")["blocks"]
+        for line in block.get("lines", [])
+        for span in line["spans"]
+        if span["text"].strip()
+    ]
+    rows: list[list[dict]] = []
+    middle = None
+    for span in sorted(spans, key=lambda s: (s["bbox"][1] + s["bbox"][3]) / 2):
+        centre = (span["bbox"][1] + span["bbox"][3]) / 2
+        if middle is None or centre - middle > 3:
+            rows.append([])
+            middle = centre
+        rows[-1].append(span)
+
+    styles: list[LineStyle] = []
+    for row in rows:
+        row.sort(key=lambda s: s["bbox"][0])
+        total = bold = 0
+        sizes: dict[float, int] = {}
+        lead: list[str] = []
+        leading = True
+        for span in row:
+            letters = sum(ch.isalnum() for ch in span["text"])
+            heavy = bool(span["flags"] & 16) or "bold" in span["font"].lower()
+            total += letters
+            bold += letters if heavy else 0
+            size = round(span["size"], 1)
+            sizes[size] = sizes.get(size, 0) + letters
+            leading = leading and (heavy or not letters)
+            if leading:
+                lead.append(span["text"].strip())
+        if total:
+            styles.append(LineStyle(
+                text=" ".join(span["text"].strip() for span in row),
+                size=max(sizes, key=sizes.get),
+                bold=bold / total,
+                lead=" ".join(lead) if 0 < bold < total else "",
+            ))
+    return styles
+
+
+def _read_native(path: Path, loaded: LoadedPdf) -> tuple[int, list[str]]:
     """Read with PyMuPDF. Raises only when the file cannot be opened at all."""
+    warnings = loaded.warnings
     document = pymupdf.open(str(path))
     try:
         if document.needs_pass:
@@ -83,6 +133,14 @@ def _read_native(path: Path, warnings: list[str]) -> tuple[int, list[str]]:
             except Exception as exc:  # weird font/page: keep the page, keep going
                 pages.append("")
                 warnings.append(f"page {number}: text extraction failed ({exc})")
+            try:
+                loaded.styles.append(_line_styles(page))
+            except Exception:  # formatting only helps find headings
+                loaded.styles.append([])
+        try:
+            loaded.outline = [str(entry[1]) for entry in document.get_toc()]
+        except Exception:
+            loaded.outline = []
         return document.page_count, pages
     finally:
         document.close()
@@ -146,8 +204,9 @@ def load_pdf(
         return loaded
 
     try:
-        page_count, pages = _read_native(p, loaded.warnings)
+        page_count, pages = _read_native(p, loaded)
     except Exception as native_error:
+        loaded.styles, loaded.outline = [], []
         try:
             page_count, pages = _read_pypdf(p, loaded.warnings)
         except Exception as fallback_error:

@@ -52,18 +52,26 @@ can switch between them at any time, and switching sends nothing.
 3. Press **Start analysis**. Only the clauses containing keywords are sent,
    each one once.
 
-Results show the original wording, page, clause number and heading, plus the
+Results show the original wording, page, clause number, the headings above it
+(section, subsection and list item), plus the
 AI's view of the type (obligation, right, prohibition, condition, definition,
 payment, liability), who is bound and a one-line summary. Contents lines and
 headings are set aside by rule, and passing mentions by the AI. **Spot-check the
 "Set aside" section**; any clause can be moved either way, and CSV export
 includes all of them.
 
+Headings are found from the document itself: its bookmarks or contents list,
+lines set in bold or larger type and, only where a document marks nothing that
+way, the shape of the line. A heading is shown only where the numbering allows
+it.
+
 Finished clauses are saved in `output/cache/`. If a limit runs out or you press
 Stop, run the same PDF and keywords again later to continue. Provider limits are
 set in `.env` (see `.env.example`).
 
-Limitations: clause detection relies on numbering and headings, scanned PDFs are
+Limitations: clause and heading detection is most reliable in documents with
+numbered, bold headings or a contents list; check unusual layouts and tables
+against the page shown. Also, scanned PDFs are
 not supported in AI Mode's intended use, a keyword search cannot find wording
 that avoids your keywords, accuracy has not been measured, and this is not legal
 advice.

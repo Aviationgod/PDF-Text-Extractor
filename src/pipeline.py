@@ -140,6 +140,7 @@ def run_pipeline(
             pages = extract_pages(loaded, settings, doc.warnings)
             doc.page_char_counts = page_char_counts(pages)
             doc.page_texts = [page.original for page in pages]
+            doc.line_styles, doc.outline = loaded.styles, loaded.outline
             if pages and rules:
                 doc.matches = match_pages(
                     doc.doc_id, pages, rules, settings, doc.warnings

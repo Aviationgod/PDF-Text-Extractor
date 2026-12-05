@@ -46,7 +46,8 @@ def remember(run) -> str:
     clauses = [
         clause
         for doc in run.docs
-        for clause in build_clauses(doc.doc_id, doc.page_texts, doc.matches)
+        for clause in build_clauses(
+            doc.doc_id, doc.page_texts, doc.matches, doc.line_styles, doc.outline)
     ]
     run_id = secrets.token_urlsafe(12)
     with _lock:
@@ -216,6 +217,7 @@ def contract_plan(payload: dict) -> dict:
         "clauses": [
             {
                 "id": c.id, "doc_id": c.doc_id, "number": c.number, "heading": c.heading,
+                "path": c.path, "section": c.section, "items": c.items,
                 "page": c.page, "text": c.text, "rule": c.rule,
                 "trimmed": not c.rule and review.excerpt(c, limits.clause_chars)[1],
                 "hits": [

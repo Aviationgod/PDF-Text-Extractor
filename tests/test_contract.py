@@ -22,6 +22,7 @@ from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract import review
 from src.contract.clauses import RULE_HEADING, RULE_TOC, build_clauses
+from src.ingest.loader import load_pdf
 from src.models import Match
 from webapp import ai, server
 
@@ -104,6 +105,81 @@ class ClauseTests(unittest.TestCase):
         self.assertLess(len(text), 1300)
         self.assertIn("Opening words", text)
         self.assertIn("[[termination]]", text)
+
+
+def styled_pdf(folder, rows):
+    """Load a one-page PDF made of ``(text, bold)`` or ``(bold lead, rest)`` rows."""
+    document = pymupdf.open()
+    page = document.new_page()
+    for number, (first, second) in enumerate(rows):
+        at = pymupdf.Point(72, 80 + 22 * number)
+        if isinstance(second, bool):
+            page.insert_text(at, first, fontname="hebo" if second else "helv", fontsize=10)
+        else:
+            page.insert_text(at, first, fontname="hebo", fontsize=10)
+            at.x += pymupdf.get_text_length(first + " ", "hebo", 10)
+            page.insert_text(at, second, fontname="helv", fontsize=10)
+    path = Path(folder) / "s.pdf"
+    document.save(path)
+    document.close()
+    return load_pdf(path)
+
+
+class HeadingTests(unittest.TestCase):
+    def build(self, rows):
+        with tempfile.TemporaryDirectory() as folder:
+            loaded = styled_pdf(folder, rows)
+        return build_clauses("d", loaded.pages, hits(loaded.pages, "pump"),
+                             loaded.styles, loaded.outline)
+
+    def test_bold_headings_give_the_full_location(self):
+        clauses = self.build([
+            ("6. Technical Requirements", True),
+            ("6.2. Conditions", True),
+            ("6.2.3. Short Term Condition", True),
+            ("The pump shall run for two days.", False),
+            ("6.3. General Requirements", True),
+            ("a) Each pump shall be approved.", False),
+            ("b) Each motor shall be tagged.", False),
+        ])
+        first, second = clauses
+        self.assertEqual(first.path, ["6. Technical Requirements", "6.2. Conditions",
+                                      "6.2.3. Short Term Condition"])
+        self.assertEqual(second.path, ["6. Technical Requirements", "6.3. General Requirements"])
+        self.assertEqual((second.section, second.items), ("6.3", ["a)"]))
+
+    def test_numbered_list_is_not_taken_for_sections(self):
+        clauses = self.build([
+            ("6. Site Data", True),
+            ("6.1. Temperatures", True),
+            ("6.2. Limits", True),
+            ("Temperatures:", False),
+            ("1. Maximum Recorded: 45", False),
+            ("2. Pump Room Minimum: 5", False),
+        ])
+        self.assertEqual([(c.rule, c.section, c.path[-1]) for c in clauses],
+                         [("", "6.2", "6.2. Limits")])
+
+    def test_heading_that_opens_a_clause_in_bold(self):
+        clause = self.build([
+            ("1. Supply", True), ("2. Money", True), ("3. Other", True),
+            ("3.1. Payment.", "The pump price shall be paid in full."),
+        ])[0]
+        self.assertEqual((clause.rule, clause.path), ("", ["3. Other", "3.1. Payment"]))
+
+    def test_contents_list_settles_headings_without_any_bold(self):
+        pages = ["Contents\n4. Delivery of goods ........ 2",
+                 "4. Delivery of goods\nthe pump shall arrive on time."]
+        clause = build_clauses("d", pages, hits(pages, "pump"))[0]
+        self.assertEqual(clause.path, ["4. Delivery of goods"])
+
+    def test_a_heading_never_covers_a_number_outside_it(self):
+        pages = ["5.1. Short Term\nThe pump may stop.\n"
+                 "5.2. all pumps must be listed.\nA pump shall be tagged.\n"
+                 "7.4. The pump shall be painted."]
+        for clause in build_clauses("d", pages, hits(pages, "pump")):
+            if clause.section != "5.1":
+                self.assertNotIn("5.1. Short Term", clause.path)
 
 
 class ReviewTests(unittest.TestCase):
