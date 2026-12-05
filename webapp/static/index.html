@@ -20,10 +20,11 @@
 <header class="topbar">
   <div class="topbar-inner">
     <span class="brand">PDF Text Extractor</span>
-    <nav class="steps" aria-label="Progress">
-      <button type="button" class="step" data-step="1"><i>1</i>Document</button>
-      <button type="button" class="step" data-step="2"><i>2</i>Keywords</button>
-      <button type="button" class="step" data-step="3"><i>3</i>Results</button>
+    <nav class="steps" id="steps" aria-label="Progress">
+      <button type="button" class="step" data-step="1"><span>Document</span></button>
+      <button type="button" class="step ahead" data-step="2"><span>Keywords</span></button>
+      <button type="button" class="step ahead" data-step="3"><span>Results</span></button>
+      <i class="step-line" aria-hidden="true"></i>
     </nav>
     <button type="button" class="theme" id="theme" aria-label="Switch between light and dark">
       <span class="theme-dot" aria-hidden="true"></span><span id="themeName"></span>

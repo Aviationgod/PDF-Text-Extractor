@@ -50,20 +50,27 @@ p { margin: 0; }
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
 }
 .brand { font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
-.steps { display: flex; gap: 6px; }
+/* The line's two ends, registered so each can move at its own speed. */
+@property --from { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --to { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.steps { position: relative; display: flex; }
 .step {
-  display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13.5px; color: var(--muted);
-  background: none; border: 0; padding: 6px 12px; border-radius: 99px; cursor: pointer;
-  transition: color .2s, background .2s;
+  display: flex; flex: none; overflow: hidden; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 500;
+  color: var(--muted); background: none; border: 0; padding: 0; border-radius: 8px; cursor: pointer;
+  transition: color .25s;
 }
-.step i {
-  font-style: normal; font-size: 11.5px; font-weight: 600; width: 20px; height: 20px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--sunken);
-}
-.step[aria-current="step"] { color: var(--text); font-weight: 600; }
-.step[aria-current="step"] i, .step.done i { background: linear-gradient(135deg, #0a84ff, #5e5ce6); color: #fff; }
-.step:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+.step span { flex: none; padding: 8px 16px 10px; }
+.step.ahead { width: 0; visibility: hidden; }
+.step[aria-current="step"], .step:hover:not(:disabled) { color: var(--text); }
 .step:disabled { cursor: default; opacity: .55; }
+/* The leading end runs ahead of the trailing one, so the line stretches as it travels. */
+.step-line {
+  position: absolute; bottom: 3px; left: var(--from); width: calc(var(--to) - var(--from));
+  height: 2px; border-radius: 2px; background: var(--text); pointer-events: none;
+}
+.steps.ready .step-line { transition: --from .56s cubic-bezier(.32, .72, 0, 1), --to .36s cubic-bezier(.3, 1.2, .5, 1); }
+.steps.ready.back .step-line { transition: --from .36s cubic-bezier(.3, 1.2, .5, 1), --to .56s cubic-bezier(.32, .72, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .steps.ready .step-line, .steps.ready.back .step-line { transition: none; } }
 .theme {
   justify-self: end; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px;
   color: var(--text); background: var(--button); border: 1px solid var(--line); border-radius: 99px;
@@ -229,7 +236,8 @@ progress::-moz-progress-bar { background: linear-gradient(90deg, #0a84ff, #8b46d
   border-radius: 99px; padding: 4px 13px; cursor: pointer; transition: background .2s, border-color .2s, transform .12s;
 }
 .chip b { font-weight: 500; color: var(--muted); margin-left: 4px; }
-.chip:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, #0a84ff 14%, transparent), color-mix(in srgb, #8b46d9 14%, transparent)); }
+/* The tint is for unselected chips; a selected one keeps its own colours under the pointer. */
+.chip:hover:not(:disabled):not(.active) { background: linear-gradient(135deg, color-mix(in srgb, #0a84ff 14%, transparent), color-mix(in srgb, #8b46d9 14%, transparent)); }
 .chip:active:not(:disabled) { transform: scale(.96); }
 .chip.active { background: var(--text); border-color: var(--text); color: var(--bg); }
 .chip.active b { color: inherit; opacity: .6; }
@@ -290,7 +298,7 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 4px; pad
 
 @media (max-width: 720px) {
   .topbar-inner { grid-template-columns: 1fr auto; height: auto; padding: 10px 16px; }
-  .steps { grid-column: 1 / -1; grid-row: 2; justify-content: center; }
+  .steps { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
   main { padding: 0 16px 64px; }
   .intro { padding: 36px 0 24px; }
   .clause, .hit { grid-template-columns: 1fr; gap: 8px; padding: 18px; }
