@@ -7,7 +7,7 @@
   --mark: #fff0b8; --mark-text: #1d1d1f;
   --button: linear-gradient(180deg, #ffffff, #efeff3 55%, #e4e4ea);
   --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 12px 32px -12px rgba(0, 0, 0, .12);
-  --thumb: #ffffff;
+  --thumb: #ffffff; --thumb-text: #1d1d1f; --segment-hover: rgba(255, 255, 255, .6);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -17,7 +17,7 @@
   --mark: #4a3d0c; --mark-text: #fff6d6;
   --button: linear-gradient(180deg, #34343b, #29292f 55%, #212126);
   --shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 16px 40px -16px rgba(0, 0, 0, .7);
-  --thumb: #45454f;
+  --thumb: #ffffff; --thumb-text: #1d1d1f; --segment-hover: rgba(255, 255, 255, .1);
 }
 
 * { box-sizing: border-box; }
@@ -67,7 +67,7 @@ p { margin: 0; }
 .theme {
   justify-self: end; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px;
   color: var(--text); background: var(--button); border: 1px solid var(--line); border-radius: 99px;
-  padding: 6px 14px 6px 10px; cursor: pointer;
+  padding: 6px 14px 6px 10px; cursor: pointer; transition: transform .12s;
 }
 .theme-dot { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(90deg, var(--text) 50%, transparent 50%); border: 1.5px solid var(--text); }
 
@@ -81,7 +81,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
 .intro p { color: var(--muted); font-size: 18px; margin-top: 12px; text-wrap: balance; }
 .forward { display: flex; justify-content: center; gap: 12px; margin-top: 32px; }
 
-/* --- buttons: gradient shifts on hover, complementary colour on press */
+/* --- buttons: gradient shifts on hover, a slight shrink on press ----- */
 .btn {
   font: inherit; font-size: 14.5px; font-weight: 550; color: var(--text); cursor: pointer;
   background: var(--button) 0 0 / 100% 220%; border: 1px solid var(--line); border-radius: 99px;
@@ -102,11 +102,8 @@ main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
   background-image: linear-gradient(115deg, #0071e3 0%, #4f5ee8 50%, #8b46d9 100%);
   background-position: 100% 0; border-color: transparent; box-shadow: 0 12px 26px -10px rgba(139, 70, 217, .8);
 }
-/* Orange is the complement of the blue: shown while pressed, and briefly after. */
-.btn:active:not(:disabled), .btn.pressed:not(:disabled), .theme:active, .theme.pressed {
-  background: linear-gradient(135deg, #ffb340, #f06a00) !important;
-  border-color: transparent !important; color: #1d1300 !important; transform: scale(.975);
-}
+/* Pressing keeps the button's own colours. */
+.btn:active:not(:disabled), .btn.pressed:not(:disabled), .theme:active, .theme.pressed { transform: scale(.96); }
 .btn.large { font-size: 16px; padding: 12px 30px; min-width: 140px; }
 .btn.small { font-size: 12.5px; padding: 4px 12px; }
 .btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
@@ -124,26 +121,28 @@ main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
 }
 .segmented label:hover span, .segmented button:hover { color: var(--text); }
 .segmented input:checked + span, .segmented button.on {
-  background: var(--surface); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+  background: var(--thumb); color: var(--thumb-text); box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
 }
 .segmented input:focus-visible + span { outline: 3px solid var(--accent); }
-.segmented label:active span, .segmented button:active { background: #ff9500; color: #1d1300; }
 .segmented b { font-weight: 600; opacity: .55; margin-left: 6px; }
 /* The sliding pill (segmented.js) takes over from the static highlight. */
 .segmented { position: relative; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
 .segmented .thumb {
   position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 99px; pointer-events: none;
   background: var(--thumb); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 3px 10px -2px rgba(0, 0, 0, .2);
-  transition: background-color .35s, box-shadow .35s;
+  transition: box-shadow .25s;
 }
-.segmented .thumb.held { background: #ff9500; box-shadow: 0 4px 14px -3px rgba(255, 149, 0, .6); transition-duration: .08s; }
-.segmented.has-thumb span, .segmented.has-thumb button { position: relative; z-index: 1; transition: color .25s, transform .2s; }
+/* The pill stays white; hovering and holding only lift it. */
+.segmented:hover .thumb { box-shadow: 0 0 0 2px var(--segment-hover), 0 5px 14px -3px rgba(0, 0, 0, .3); }
+.segmented .thumb.held { box-shadow: 0 0 0 3px var(--segment-hover), 0 8px 18px -4px rgba(0, 0, 0, .35); transition-duration: .08s; }
+.segmented.has-thumb span, .segmented.has-thumb button { position: relative; z-index: 1; transition: color .25s, background-color .2s, transform .2s; }
 .segmented.has-thumb input:checked + span, .segmented.has-thumb button.on { background: transparent; box-shadow: none; }
-.segmented.has-thumb label:active span, .segmented.has-thumb button:active { background: transparent; color: var(--text); transform: scale(.95); }
+.segmented.has-thumb input:not(:checked) + span:hover, .segmented.has-thumb button:not(.on):hover { background: var(--segment-hover); transform: translateY(-1px); }
+.segmented.has-thumb label:active span, .segmented.has-thumb button:active { background: transparent; transform: scale(.95); }
 .segmented.has-thumb .thumb.held ~ label input:checked + span,
 .segmented.has-thumb .thumb.held ~ button.on,
 .segmented.has-thumb .thumb.held ~ label span.under,
-.segmented.has-thumb .thumb.held ~ button.under { color: #1d1300; }
+.segmented.has-thumb .thumb.held ~ button.under { color: var(--thumb-text); }
 .segmented.has-thumb.dragging .thumb.held ~ label input:checked + span:not(.under),
 .segmented.has-thumb.dragging .thumb.held ~ button.on:not(.under) { color: var(--muted); }
 
@@ -227,11 +226,11 @@ progress::-moz-progress-bar { background: linear-gradient(90deg, #0a84ff, #8b46d
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chip {
   font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 1px solid var(--line);
-  border-radius: 99px; padding: 4px 13px; cursor: pointer; transition: background .2s, border-color .2s;
+  border-radius: 99px; padding: 4px 13px; cursor: pointer; transition: background .2s, border-color .2s, transform .12s;
 }
 .chip b { font-weight: 500; color: var(--muted); margin-left: 4px; }
 .chip:hover:not(:disabled) { background: linear-gradient(135deg, color-mix(in srgb, #0a84ff 14%, transparent), color-mix(in srgb, #8b46d9 14%, transparent)); }
-.chip:active:not(:disabled) { background: #ff9500; color: #1d1300; }
+.chip:active:not(:disabled) { transform: scale(.96); }
 .chip.active { background: var(--text); border-color: var(--text); color: var(--bg); }
 .chip.active b { color: inherit; opacity: .6; }
 .chip:disabled { opacity: .55; cursor: default; }
@@ -300,6 +299,4 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 4px; pad
 }
 
 .toolbar.sub { margin: 0 0 16px; }
-:root[data-theme="dark"] .segmented:not(.has-thumb) input:checked + span,
-:root[data-theme="dark"] .segmented:not(.has-thumb) button.on { background: #45454f; }
 details.quiet > summary::after { margin-left: 6px; }

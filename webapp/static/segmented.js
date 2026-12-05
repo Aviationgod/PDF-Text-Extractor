@@ -128,7 +128,7 @@
   document.addEventListener("change", updateAll);
 
   /* --- press and drag --------------------------------------------- */
-  // The pill turns the complementary colour while held and fades back as it lands.
+  // The pill is marked while held, so it can lift until it lands.
   function release(control) {
     setTimeout(() => {
       const pill = pills.get(keyOf(control));
