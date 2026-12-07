@@ -51,7 +51,6 @@ function updateSteps() {
   document.querySelectorAll(".step").forEach((button) => {
     const number = Number(button.dataset.step);
     button.disabled = !canOpen(number);
-    button.classList.toggle("done", number < step);
     if (number === step) button.setAttribute("aria-current", "step");
     else button.removeAttribute("aria-current");
   });
@@ -59,11 +58,36 @@ function updateSteps() {
   $("run").disabled = running || !files.length || !(keywords.length || $("keywordInput").value.trim());
 }
 
+// A step's name appears once it has been reached, growing into the row so the
+// earlier names slide aside to make room.
+function reveal(number) {
+  document.querySelectorAll(".step.ahead").forEach((button) => {
+    if (Number(button.dataset.step) > number) return;
+    button.classList.remove("ahead");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    button.animate(
+      [{ width: "0px", opacity: 0 }, { width: button.offsetWidth + "px", opacity: 1 }],
+      { duration: 500, easing: "cubic-bezier(.32, .72, 0, 1)" });
+  });
+}
+
+// Put the line under the current step's name.
+function moveLine() {
+  const label = $("steps").querySelector('.step[data-step="' + step + '"] span');
+  const pad = parseFloat(getComputedStyle(label).paddingLeft);
+  const line = $("steps").querySelector(".step-line");
+  line.style.setProperty("--from", label.offsetLeft + pad + "px");
+  line.style.setProperty("--to", label.offsetLeft + label.offsetWidth - pad + "px");
+}
+
 function showStep(number) {
   if (!canOpen(number)) return;
+  if (number !== step) $("steps").classList.toggle("back", number < step);
   step = number;
   [1, 2, 3].forEach((n) => ($("screen" + n).hidden = n !== number));
+  reveal(number);
   updateSteps();
+  moveLine();
   window.scrollTo({ top: 0 });
   if (number === 2) $("keywordInput").focus();
 }
@@ -73,6 +97,11 @@ document.querySelectorAll(".step").forEach((button) =>
 $("toKeywords").addEventListener("click", () => showStep(2));
 $("backToFile").addEventListener("click", () => showStep(1));
 $("newSearch").addEventListener("click", () => showStep(2));
+new ResizeObserver(moveLine).observe($("steps"));
+if (document.fonts) document.fonts.ready.then(moveLine);
+moveLine();
+// Only animate after the line has been placed the first time.
+requestAnimationFrame(() => requestAnimationFrame(() => $("steps").classList.add("ready")));
 
 /* --- files ---------------------------------------------------------- */
 function formatSize(bytes) {
