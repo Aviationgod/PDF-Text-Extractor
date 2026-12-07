@@ -218,7 +218,7 @@ def contract_plan(payload: dict) -> dict:
             {
                 "id": c.id, "doc_id": c.doc_id, "number": c.number, "heading": c.heading,
                 "path": c.path, "section": c.section, "items": c.items,
-                "page": c.page, "text": c.text, "rule": c.rule,
+                "page": c.page, "text": c.text, "rule": c.rule, "lead": c.lead,
                 "trimmed": not c.rule and review.excerpt(c, limits.clause_chars)[1],
                 "hits": [
                     {"id": h.id, "keyword": h.keyword, "start": h.start, "end": h.end}

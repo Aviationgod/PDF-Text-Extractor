@@ -80,7 +80,8 @@
 
     <div class="mode-pick">
       <div class="segmented" role="radiogroup" aria-label="Mode">
-        <label><input type="radio" name="mode" value="ai" checked /><span>AI Mode</span></label>
+        <label><input type="radio" name="mode" value="ai" /><span>AI Mode</span></label>
+        <label><input type="radio" name="mode" value="hybrid" checked /><span>Hybrid Mode</span></label>
         <label><input type="radio" name="mode" value="nlp" /><span>NLP Mode</span></label>
         <label><input type="radio" name="mode" value="manual" /><span>Manual Mode</span></label>
       </div>
@@ -94,7 +95,7 @@
         <label>Most hits per page <input type="number" id="maxHits" min="1" max="500" step="1" value="50" /></label>
         <label>Surrounding characters <input type="number" id="context" min="0" max="400" step="10" value="60" /></label>
       </div>
-      <p class="fine">The per-page limit applies to Manual Mode. AI and NLP Modes always use 500.</p>
+      <p class="fine">The per-page limit applies to Manual Mode. Hybrid Mode always uses 500.</p>
     </details>
 
     <div class="forward">
@@ -114,6 +115,7 @@
       <div class="result-tools">
         <div class="segmented" id="modeSwitch">
           <button type="button" data-mode="ai">AI</button>
+          <button type="button" data-mode="hybrid">Hybrid</button>
           <button type="button" data-mode="nlp">NLP</button>
           <button type="button" data-mode="manual">Manual</button>
         </div>

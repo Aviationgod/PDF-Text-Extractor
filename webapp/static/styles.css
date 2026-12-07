@@ -265,6 +265,8 @@ progress::-moz-progress-bar { background: linear-gradient(90deg, #0a84ff, #8b46d
 .wording.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .more { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 4px 0 0; cursor: pointer; }
 .says { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.lead-in { margin-top: 10px; font-size: 14px; color: var(--muted); }
+.lead-in b { margin-right: 8px; font-weight: 600; color: var(--text); }
 .says b { font-size: 11px; font-weight: 700; margin-right: 8px; color: var(--accent); }
 mark { background: var(--mark); color: var(--mark-text); border-radius: 4px; padding: 0 2px; }
 .link { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; padding: 2px 6px; cursor: pointer; }

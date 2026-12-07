@@ -198,9 +198,16 @@ def _judge_hit(clause: Clause, parts: list[_Sentence], start: int, end: int) -> 
     sentence = parts[index].text
     at, to = start - parts[index].start, end - parts[index].start
 
-    if _in_title(sentence, at, to):
-        return _answer(review.MENTION, why="The keyword is only part of the name of a referenced document.")
     binding = _binding(sentence)
+    if _in_title(sentence, at, to):
+        if not binding:
+            return _answer(review.MENTION, why="The keyword is only part of the name of a referenced document.")
+        # Still a requirement: "shall match the “Piping Material Specification”".
+        kind, match = binding
+        answer = _answer(review.TERM, kind, _who(sentence, match),
+                         f"“{_words(match, sentence)}” is a requirement; the keyword is in the name "
+                         "of the document it points to.")
+        return {**answer, "settled": True}  # plain enough that no AI need be asked
     if binding:
         kind, match = binding
         who = _who(sentence, match)
@@ -217,6 +224,17 @@ def _judge_hit(clause: Clause, parts: list[_Sentence], start: int, end: int) -> 
         return _answer(review.TERM, kind, why=f"Listed under wording that says “{match.group()}”.")
     if _ABOUT_ITSELF.search(sentence):
         return _answer(review.MENTION, why="The sentence describes the document itself.")
+    # A list entry takes its effect from the words introducing the list, which
+    # may lie before this clause's text or earlier within it.
+    introducing = [clause.lead] if clause.lead else []
+    introducing += [clause.text[a:b] for a, b in clause.lead_spans if b <= start]
+    if introducing:
+        above = _binding(" ".join(introducing))
+        if above:
+            return _answer(review.TERM, above[0],
+                           why=f"Listed under wording that says “{above[1].group()}”.")
+        return _answer(review.UNCERTAIN,
+                       why="A list entry: check the words that introduce the list.")
     if len(_CELL.findall(sentence)) >= 3:
         return _answer(review.UNCERTAIN, why="A table entry: its columns may set a requirement.")
     # A list item or continuation may borrow its force from words elsewhere.
@@ -240,9 +258,33 @@ _RANK = {review.TERM: 2, review.UNCERTAIN: 1, review.MENTION: 0}
 def judge(clause: Clause) -> dict:
     parts = sentences(clause.text)
     answers = [_judge_hit(clause, parts, hit.start, hit.end) for hit in clause.hits]
-    return max(answers, key=lambda a: (_RANK[a["verdict"]], bool(a["binds"])))
+    # A use of the keyword in its own right outranks one inside a document's name.
+    best = max(answers, key=lambda a: (_RANK[a["verdict"]], not a.get("settled"), bool(a["binds"])))
+    doubtful = [a for a in answers if a["verdict"] == review.UNCERTAIN]
+    if best.get("settled") and doubtful:  # another use still needs a reader
+        return {**doubtful[0], "points_to_document": True}
+    return best
 
 
 def analyse(clauses: list[Clause]) -> dict[str, dict]:
     """Verdicts for every clause that no earlier rule has already set aside."""
     return {clause.id: judge(clause) for clause in clauses if not clause.rule}
+
+
+def binds(sentence: str) -> bool:
+    """Whether a sentence has binding wording of its own."""
+    return _binding(sentence) is not None
+
+
+def named_parties(texts, limit: int = 6) -> list[str]:
+    """The parties a contract names most often, as it writes them."""
+    spellings: dict[str, dict[str, int]] = {}
+    for text in texts:
+        for found in _NAMED.finditer(text):
+            name = _tidy(found.group())
+            if not re.search(r"\bpart(?:y|ies)$", name, re.I):  # "the parties" names nobody
+                seen = spellings.setdefault(name.lower(), {})
+                seen[name] = seen.get(name, 0) + 1
+    ranked = sorted(spellings.values(), key=lambda seen: -sum(seen.values()))
+    # Spelled two ways ("Package Supplier", "Package supplier"): keep the commoner.
+    return [max(seen, key=seen.get) for seen in ranked if sum(seen.values()) >= 2][:limit]

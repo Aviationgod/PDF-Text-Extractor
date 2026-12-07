@@ -49,8 +49,11 @@ class RuleTests(unittest.TestCase):
         self.check("This specification describes the duty of each pump and what it shall do.", review.MENTION)
 
     def test_keyword_in_a_document_title(self):
-        self.check("The Supplier shall refer \u201cStandard Specification for Pump Sets\u201d.", review.MENTION)
-        self.check("The Supplier shall see Design Basis for Pump Systems (ABC-ENG-SPC-001).", review.MENTION)
+        # A requirement is shown even if the keyword is only in the document's name.
+        self.check("The Supplier shall refer \u201cStandard Specification for Pump Sets\u201d.", review.TERM)
+        self.check("The Supplier shall see Design Basis for Pump Systems (ABC-ENG-SPC-001).", review.TERM)
+        self.check("See \u201cStandard Specification for Pump Sets\u201d.", review.MENTION)
+        self.check("Refer Design Basis for Pump Systems (ABC-ENG-SPC-001).", review.MENTION)
 
     def test_doubtful_cases_are_shown_not_hidden(self):
         self.check("The Supplier shall list all spares, e.g. pump seals.", review.UNCERTAIN)

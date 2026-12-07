@@ -44,7 +44,7 @@ from src.config import load_settings
 from src.ingest.loader import doc_id_for
 from src.pipeline import TOOL_VERSION, run_pipeline
 from src.report import json_writer
-from webapp import ai, nlp
+from webapp import ai, hybrid, nlp
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -225,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/contract/plan": ai.contract_plan,
             "/api/contract/analyse": ai.contract_analyse,
             "/api/nlp/analyse": nlp.analyse,
+            "/api/hybrid/plan": hybrid.contract_plan,
+            "/api/hybrid/analyse": hybrid.contract_analyse,
         }
         route = routes.get(self.path)
         if route is None:

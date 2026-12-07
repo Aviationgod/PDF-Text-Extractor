@@ -39,11 +39,19 @@ The server listens on `127.0.0.1` only. Uploaded files go to a temporary
 folder that is deleted before the reply is sent. Extraction happens entirely on
 this computer; only the optional AI filter below sends text out.
 
+## Modes
+
+The web UI offers **Hybrid Mode** (the default) and **Manual Mode**, which shows
+every keyword hit with no AI. You can switch at any time, and switching sends
+nothing. AI Mode and NLP Mode are built but hidden: remove them from
+`HIDDEN_MODES` in `webapp/static/contract.js` to offer them again.
+
+Hybrid and AI Modes need a Groq API key: copy `.env.example` to `.env` and add it.
+
 ## AI Mode: contract analysis
 
-The web UI starts in **AI Mode**. It finds the places where your keywords are
-used as contract terms. **Manual Mode** shows every keyword hit with no AI; you
-can switch between them at any time, and switching sends nothing.
+AI Mode finds the places where your keywords are used as contract terms. Hybrid
+Mode works the same way on screen.
 
 1. Add the contract PDF, type keywords and press **Find keywords**. This
    happens on your computer.
@@ -87,6 +95,33 @@ part of a referenced document's title or an example, and lists and tables.
 It is less discerning than AI Mode. Doubtful cases, including most table and
 list entries, are marked **Please check** and not set aside. Its accuracy has not
 been measured against human judgement.
+
+## Lists
+
+A list entry often has no "shall" of its own: its effect comes from the words
+introducing the list, which may be pages earlier. Those words travel with the
+entry to the AI and the rules, and are shown on its card as **Listed under** (CSV
+column `listed_under`). Lists laid out inside tables can still be read wrongly.
+
+## Hybrid Mode (experimental)
+
+**Hybrid Mode** gives the easy work to the language rules and the rest to the AI:
+
+- Clauses with no binding wording are set aside by the rules. The AI is not asked.
+- Clauses the rules read as clear terms are still sent, so the AI can say who is
+  bound and summarise them. If the AI disagrees that it is a term, the clause is
+  shown as **Please check** rather than trusted either way.
+- Clauses the rules are unsure about are left to the AI to decide.
+- A requirement whose only keyword is in the name of a document it points to
+  ("shall match the Piping Material Specification") is shown without asking the AI.
+
+Where a keyword's own sentence says "shall", "must" or similar, the AI sees only
+that sentence; otherwise it sees the whole clause (up to 4,000 characters, where
+AI Mode cuts at 1,200). It also gets the heading, what
+the rules made of the clause, and the parties the contract names most often, so
+it is sent less text than in AI Mode. Its saved
+answers are kept apart from AI Mode's, so running a contract in both uses the
+quota twice.
 
 ## Topic filter (in Manual Mode, optional)
 

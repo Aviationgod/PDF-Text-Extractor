@@ -10,8 +10,11 @@ let lastReport = null;
 let activeKeyword = null;
 let step = 1;
 
+// A bullet drawn from a PDF's symbol font has no character of its own and would show as a box.
+const SYMBOL_BULLET = new RegExp(String.fromCharCode(0xf0b7), "g");
+
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (ch) => ({
+  return String(value).replace(SYMBOL_BULLET, "•").replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[ch]));
 }

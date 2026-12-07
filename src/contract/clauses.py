@@ -40,6 +40,13 @@ _VERB = re.compile(
     r"\b(?:shall|will|may|must|should|is|are|be|been|agrees?|has|have|not)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?][\"'”)\]]*$")
 _ITEM = re.compile(r"^\(?([a-z]{1,2}|[ivx]{1,5}|[1-9]\d?)\)(?=\s)")
+_BULLET = re.compile(r"^\s*([-•▪‣●◦○➢·])")
+_DOTTED = re.compile(r"^\s*([a-z])\.\s+(?=[A-Z\"“(])")  # "a. The rating is..."
+# A bullet drawn from a symbol font: it has no character of its own and shows as a box.
+_SYMBOL_BULLET = re.compile(r"^(\s*)[\uf000-\uf0ff](?=\s|$)")
+# Words that announce a list.
+_ANNOUNCES = re.compile(r"\b(?:following|as follows|as below|as under|listed below)\b", re.IGNORECASE)
+_LEAD_LIMIT = 240  # characters kept of each piece of introducing wording
 # Bold text longer than this is emphasis inside a clause, not a heading.
 _HEADING_LIMIT = 120
 _MINOR = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or",
@@ -68,6 +75,10 @@ class Clause:
     path: list[str] = field(default_factory=list)  # headings above it, outermost first
     section: str = ""  # number of the section or clause it sits in
     items: list[str] = field(default_factory=list)  # list items holding the hits
+    # The wording that introduces the list holding the hits: ``lead`` is what lies
+    # before this clause's text, ``lead_spans`` where the rest of it is inside.
+    lead: str = ""
+    lead_spans: list[tuple[int, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -92,7 +103,8 @@ def _lines(pages: list[str]) -> list[_Line]:
         offset = 0
         for text in page.split("\n"):
             if text.strip():
-                here.append(_Line(page_no, offset, text))
+                # One character for one, so keyword positions stay true.
+                here.append(_Line(page_no, offset, _SYMBOL_BULLET.sub(r"\1•", text)))
             offset += len(text) + 1
         _mark_contents(here)
         for line in here:
@@ -401,6 +413,112 @@ class _Place:
         return [name for name in found if name]
 
 
+def _marker(line: _Line) -> tuple[str, str]:
+    """The kind and value of the list marker a line opens with, or two blanks."""
+    bullet = _BULLET.match(line.text)
+    if bullet:
+        return "bullet " + bullet.group(1), ""
+    dotted = _DOTTED.match(line.text)
+    if dotted:
+        return "dotted", dotted.group(1)
+    match = _ITEM.match(line.text.lstrip())
+    if not match:
+        return "", ""
+    value = match.group(1)
+    if value.isdigit():
+        return "number", value
+    return ("roman" if set(value) <= set("ivx") else "letter"), value
+
+
+def _announces(text: str) -> bool:
+    """Whether wording sets up a list to follow."""
+    return bool(text.endswith((":", ",", "-", "–")) or _ANNOUNCES.search(text[-_LEAD_LIMIT:])
+                # An unfinished sentence; a long run without a full stop is a table.
+                or (len(text) <= _LEAD_LIMIT and _VERB.search(text)
+                    and not text.endswith((".", "!", "?", ";"))))
+
+
+def _sentence_start(lines: list[_Line], end: int) -> int:
+    """The first line of the sentence that line ``end - 1`` belongs to."""
+    start = end - 1
+    while start and not _SENTENCE_END.search(lines[start - 1].text.strip()):
+        start -= 1
+    return start
+
+
+def _opening(lines: list[_Line]) -> list[_Line]:
+    """The words at the end of ``lines`` that announce a list, if any do."""
+    if not lines:
+        return []
+    start = _sentence_start(lines, len(lines))
+    # "...under the following conditions. Socket welds shall not be used." then
+    # the list: the announcement is one sentence back.
+    if start and not _ANNOUNCES.search(" ".join(line.text for line in lines[start:])):
+        before = _sentence_start(lines, start)
+        if _ANNOUNCES.search(" ".join(line.text for line in lines[before:start])):
+            start = before
+    found = lines[start:]
+    last = lines[-1].text.strip()
+    if len(" ".join(line.text for line in found)) > _LEAD_LIMIT and last.endswith(":") and last[:1].isupper():
+        found = lines[-1:]  # "Notes:" under a table: the table is not part of it
+    return found if _announces(" ".join(line.text for line in found).rstrip()) else []
+
+
+def _introductions(lines: list[_Line]) -> list[list[list[_Line]]]:
+    """For each line, the wording that introduces it, outermost first.
+
+    A list can hang several deep: "The Supplier shall provide the following:",
+    then "g) Other documents", then bullets. A list may also run over many
+    pages, far from the words that give its entries their effect.
+    """
+    found: list[list[list[_Line]]] = []
+    open_: list[tuple[str, str, list[_Line]]] = []  # (kind, value, its own words)
+    prose: list[_Line] = []  # since the last number or heading, outside any list
+    previous = ""
+    for line in lines:
+        if line.toc:
+            found.append([])
+            continue
+        # "1." after a colon is a list entry, not the next clause.
+        numbered_entry = bool(
+            line.number and not line.heading and not line.word and len(_parts(line.number)) == 1
+            and (any(kind == "point" for kind, _, _ in open_) or previous.endswith(":")))
+        previous = line.text.rstrip()
+        if line.heading or (line.number and not numbered_entry):
+            open_ = []
+            prose = [] if line.heading == "line" else [line]
+            found.append([])
+            continue
+        kind, value = ("point", line.number) if numbered_entry else _marker(line)
+        if not kind:
+            if open_:
+                found.append([words for _, _, words in open_[:-1]])
+                open_[-1][2].append(line)
+            else:
+                prose.append(line)
+                found.append([])
+            continue
+        if kind == "roman" and len(value) == 1 and any(   # "i)" after "h)" is a letter
+                k == "letter" and len(v) == 1 and ord(v) + 1 == ord(value) for k, v, _ in open_):
+            kind = "letter"
+        kinds = [k for k, _, _ in open_]
+        if kind in kinds:
+            del open_[kinds.index(kind):]
+        elif not open_:
+            opening = _opening(prose)
+            if opening:
+                open_.append(("opening", "", list(opening)))
+        found.append([words for _, _, words in open_])
+        open_.append((kind, value, [line]))
+        prose = []
+    return found
+
+
+def _joined(lines: list[_Line]) -> str:
+    text = " ".join(" ".join(_BULLET.sub("", line.text).split()) for line in lines)
+    return text if len(text) <= _LEAD_LIMIT else "…" + text[-_LEAD_LIMIT:]
+
+
 def build_clauses(doc_id: str, pages: list[str], matches: list,
                   styles: list | None = None, outline: list[str] | None = None) -> list[Clause]:
     """The clauses that contain at least one of ``matches``, in document order.
@@ -419,6 +537,10 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
     clauses: list[Clause] = []
     spots: dict[int, list[tuple[int, int, int, int, str]]] = {}  # page -> line spans
     item = ""
+    introduced = _introductions(lines)
+    where = {id(line): number for number, line in enumerate(lines)}
+    begins: list[int] = []  # each clause's first line
+    positions: dict[int, int] = {}  # line number -> where it sits in its clause
     for segment, rule in _segments(lines):
         text = " ".join(line.text for line in segment)
         first = segment[0]
@@ -431,6 +553,7 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
             if first.heading == "lead":
                 path = path + [first.title]
         index = len(clauses)
+        begins.append(where[id(first)])
         position = 0
         for line in segment:
             marker = _ITEM.match(line.text)
@@ -438,7 +561,8 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
                 item = marker.group(1) + ")"
             spots.setdefault(line.page, []).append(
                 (line.offset, line.offset + len(line.text), index, position,
-                 "" if rule else item))
+                 "" if rule else item, where[id(line)]))
+            positions[where[id(line)]] = position
             position += len(line.text) + 1
         clauses.append(Clause(
             id="", doc_id=doc_id, number=first.number,
@@ -446,8 +570,9 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
             section="" if rule == RULE_TOC else place.number,
             page=first.page, text=text, rule=rule))
 
+    leads: dict[int, dict[int, list[_Line]]] = {}  # clause -> first line -> words
     for match in matches:
-        for begin, finish, index, position, item in spots.get(match.page_no, []):
+        for begin, finish, index, position, item, at in spots.get(match.page_no, []):
             if begin <= match.offset < finish:
                 clause = clauses[index]
                 start = position + match.offset - begin
@@ -457,7 +582,23 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
                 clause.hits.append(Hit(match.occurrence_id, match.keyword, start, end, item))
                 if item and item not in clause.items:
                     clause.items.append(item)
+                for words in introduced[at]:
+                    leads.setdefault(index, {})[where[id(words[0])]] = words
                 break
+    for index, wanted in leads.items():
+        clause = clauses[index]
+        if clause.rule:
+            continue
+        outside = []
+        for start, words in sorted(wanted.items()):
+            if start < begins[index]:
+                outside.append(_joined(words))
+            else:
+                end = where[id(words[-1])]
+                clause.lead_spans.append(
+                    (positions[start], min(len(clause.text), positions.get(end, positions[start])
+                                           + len(words[-1].text))))
+        clause.lead = " › ".join(outside)
 
     used = [clause for clause in clauses if clause.hits]
     for number, clause in enumerate(used, start=1):

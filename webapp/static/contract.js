@@ -21,6 +21,7 @@ const REASONS = [
 const TABS = [["results", "Contract terms"], ["aside", "Set aside"], ["pending", "Not checked"]];
 const MODE_HELP = {
   ai: "Shows where your keywords are used as contract terms.",
+  hybrid: "Language rules do the easy part on this computer; the AI adds who is bound and a summary, from less text.",
   nlp: "The same, judged by language rules on this computer. Free and instant, less discerning.",
   manual: "Shows every keyword hit. No AI is used.",
 };
@@ -33,15 +34,17 @@ function emptyAnswers() {
 
 // The answers belonging to the mode on screen.
 function answers() {
-  return con.answers[currentMode() === "nlp" ? "nlp" : "ai"];
+  const mode = currentMode();
+  return con.answers[mode === "nlp" || mode === "hybrid" ? mode : "ai"];
 }
 
 function clearContract(runId) {
   Object.assign(con, {
     runId, plan: null, loading: false, jobId: null, busy: false, judging: false,
+    hybridPlan: null, hybridLoading: false,
     keyword: null, type: null, tab: "results", lastRun: "", shownMode: null,
-    // AI Mode and NLP Mode each keep their own answers and your moves.
-    answers: { ai: emptyAnswers(), nlp: emptyAnswers() },
+    // Each mode keeps its own answers and your moves.
+    answers: { ai: emptyAnswers(), hybrid: emptyAnswers(), nlp: emptyAnswers() },
   });
 }
 function currentMode() {
@@ -87,6 +90,7 @@ function applyMode() {
     else {
       updatePanel();
       if (mode === "nlp") judgeByRules();
+      if (mode === "hybrid") loadHybrid();
     }
   }
   renderResults();
@@ -103,11 +107,36 @@ async function loadPlan() {
     if (!plan.clauses.some((clause) => !clause.rule)) con.tab = "aside";
     updatePanel();
     if (currentMode() === "nlp") judgeByRules();
+    if (currentMode() === "hybrid") loadHybrid();
     if (currentMode() !== "manual") renderResults();
   } catch (error) {
     if (runId === con.runId) contractStatus(error.message || String(error), true);
   } finally {
     if (runId === con.runId) con.loading = false;
+  }
+}
+
+// Hybrid Mode: what the rules settle is known at once and costs nothing.
+async function loadHybrid() {
+  const runId = con.runId;
+  if (!runId || con.hybridPlan || con.hybridLoading) return;
+  con.hybridLoading = true;
+  try {
+    const plan = await api("/api/hybrid/plan", { run_id: runId });
+    if (runId !== con.runId) return;
+    con.hybridPlan = plan;
+    const mine = con.answers.hybrid;
+    Object.entries(plan.settled).forEach(([id, verdict]) => {
+      if (!mine.verdicts[id]) mine.verdicts[id] = verdict;
+    });
+    // Everything settled by the rules: there is nothing to ask the AI.
+    if (con.plan && !con.plan.clauses.some((c) => !c.rule && !mine.verdicts[c.id])) mine.analysed = true;
+    updatePanel();
+    if (currentMode() === "hybrid") renderResults();
+  } catch (error) {
+    if (runId === con.runId) $("estimateSub").textContent = error.message || String(error);
+  } finally {
+    if (runId === con.runId) con.hybridLoading = false;
   }
 }
 
@@ -159,12 +188,13 @@ function updatePanel() {
   const plan = con.plan;
   const button = $("analyse");
   const byRules = currentMode() === "nlp";
+  const hybrid = currentMode() === "hybrid";
   $("aiOnly").hidden = byRules;
   $("stop").hidden = !con.busy;
-  button.disabled = !plan;
+  button.disabled = !plan || (hybrid && !con.hybridPlan);
   $("contractNote").hidden = true;
   $("technical").textContent = "";
-  if (!plan) {
+  if (!plan || (hybrid && !con.hybridPlan)) {
     button.hidden = false;
     $("estimate").textContent = "Reading the clauses…";
     $("estimateSub").textContent = "";
@@ -190,7 +220,7 @@ function updatePanel() {
     return showNotes(missing);
   }
 
-  const cost = plan.estimate;
+  const cost = hybrid ? con.hybridPlan.estimate : plan.estimate;
   const candidates = plan.clauses.filter((clause) => !clause.rule).length;
   const pending = pendingIds().length;
   button.hidden = con.busy || !pending;
@@ -217,7 +247,9 @@ function updatePanel() {
   } else if (cost.to_analyse) {
     title = plural(cost.to_analyse, "clause") + " to check";
     sub = "Takes " + duration(cost.seconds) + ". Nothing is sent until you start." +
-      (cost.set_aside_by_rule ? " " + cost.set_aside_by_rule + " headings and contents lines are skipped." : "");
+      (cost.set_aside_by_rule ? " " + cost.set_aside_by_rule + " headings and contents lines are skipped." : "") +
+      (hybrid && cost.set_aside_by_language
+        ? " " + plural(cost.set_aside_by_language, "clause") + " set aside by the rules without the AI." : "");
   } else {
     title = "Your results are saved";
     sub = "These clauses were checked before, so nothing needs to be sent.";
@@ -229,7 +261,11 @@ function updatePanel() {
   $("technical").textContent =
     (plan.providers.length ? "Service: " + plan.providers.join(", then ") + ". " : "") +
     "Estimate: " + plural(cost.requests, "request") + ", " + cost.tokens.toLocaleString("en-US") +
-    " tokens. " + con.lastRun;
+    " tokens" +
+    // Compared only from a clean start: saved answers would exaggerate the difference.
+    (hybrid && !HIDDEN_MODES.includes("ai") && !cost.saved && cost.tokens > 0 && cost.tokens_ai_mode > cost.tokens
+      ?" (about " + Math.round(100 * (1 - cost.tokens / cost.tokens_ai_mode)) + "% fewer than AI Mode)" : "") +
+    ". " + con.lastRun;
 
   const notes = [];
   if (cost.tokens > cost.tokens_per_day) {
@@ -242,9 +278,12 @@ function updatePanel() {
 async function analyse() {
   if (con.busy || !con.plan) return;
   const runId = con.runId;
+  const hybrid = currentMode() === "hybrid";
+  if (hybrid && !con.hybridPlan) return;
+  const mine = hybrid ? con.answers.hybrid : con.answers.ai;
   const body = { run_id: runId };
-  if (con.answers.ai.analysed) body.only = pendingIds();
-  const seconds = con.plan.estimate.seconds;
+  if (mine.analysed) body.only = pendingIds();
+  const seconds = (hybrid ? con.hybridPlan : con.plan).estimate.seconds;
   con.busy = true;
   updatePanel();
   contractStatus("Starting…");
@@ -253,7 +292,7 @@ async function analyse() {
   bar.hidden = false;
   bar.value = 0;
   try {
-    let job = await api("/api/contract/analyse", body);
+    let job = await api(hybrid ? "/api/hybrid/analyse" : "/api/contract/analyse", body);
     if (runId !== con.runId) {
       api("/api/cancel", { job_id: job.job_id }).catch(() => {});
       return;
@@ -275,8 +314,8 @@ async function analyse() {
     }
     if (job.state === "cancelled") return contractStatus("Stopped.");
     if (job.state !== "finished") throw new Error(job.error || "the request failed");
-    await refreshEstimate(runId);
-    if (runId === con.runId) finishAnalysis(job.result);
+    await refreshEstimate(runId, hybrid);
+    if (runId === con.runId) finishAnalysis(job.result, mine);
   } catch (error) {
     if (runId === con.runId) contractStatus(error.message || String(error), true);
   } finally {
@@ -291,12 +330,12 @@ async function analyse() {
   }
 }
 
-function finishAnalysis(result) {
+function finishAnalysis(result, mine) {
   Object.entries(result.verdicts).forEach(([id, verdict]) => {
-    const earlier = con.answers.ai.verdicts[id];
-    if (verdict.verdict !== "NOT_ANALYSED" || !earlier) con.answers.ai.verdicts[id] = verdict;
+    const earlier = mine.verdicts[id];
+    if (verdict.verdict !== "NOT_ANALYSED" || !earlier) mine.verdicts[id] = verdict;
   });
-  con.answers.ai.analysed = true;
+  mine.analysed = true;
   con.tab = "results";
   const all = Object.values(result.verdicts);
   const missed = all.filter((v) => v.verdict === "NOT_ANALYSED").length;
@@ -315,9 +354,13 @@ function finishAnalysis(result) {
   showProblems(missed ? problemText(result).trim() : "");
 }
 
-async function refreshEstimate(runId) {
+async function refreshEstimate(runId, hybrid) {
   const plan = await api("/api/contract/plan", { run_id: runId });
   if (runId === con.runId) con.plan = plan;
+  if (hybrid) {
+    const other = await api("/api/hybrid/plan", { run_id: runId });
+    if (runId === con.runId) con.hybridPlan = other;
+  }
 }
 
 function statusOf(clause) {
@@ -361,6 +404,7 @@ function clauseRow(clause) {
   const section = sectionOf(clause);
   const verdict = answers().verdicts[clause.id];
   const byRules = currentMode() === "nlp";
+  const hybrid = currentMode() === "hybrid";
   const status = statusOf(clause);
   const row = document.createElement("article");
   row.className = "clause";
@@ -388,10 +432,13 @@ function clauseRow(clause) {
     (number ? "page " + clause.page : "page") + "</span></div><div>" +
     '<div class="meta">' + meta.join("") + "</div>" +
     (where.length ? '<p class="where">' + where.join(" <i>›</i> ") + "</p>" : "") +
+    (clause.lead ? '<p class="lead-in"><b>Listed under</b>' + escapeHtml(clause.lead) + "</p>" : "") +
     '<p class="wording' + (long ? " clamp" : "") + '">' + marked(clause) + "</p>" +
     (long ? '<button type="button" class="more">Show full clause</button>' : "") +
-    (verdict && verdict.summary ? '<p class="says"><b>' + (byRules ? "Why" : "AI") + "</b>" + escapeHtml(verdict.summary) + "</p>" : "") +
-    (verdict && clause.trimmed && !byRules ? '<p class="says">The AI saw only parts of this long clause.</p>' : "") +
+    (verdict && verdict.summary
+      ? '<p class="says"><b>' + (byRules || verdict.source === "rules" ? "Why" : "AI") + "</b>" + escapeHtml(verdict.summary) + "</p>" : "") +
+    (verdict && !byRules && (hybrid ? verdict.partial : clause.trimmed)
+      ? '<p class="says">The AI saw only ' + (hybrid ? "the sentences around the keyword." : "parts of this long clause.") + "</p>" : "") +
     "</div>";
 
   const more = row.querySelector(".more");
@@ -512,7 +559,7 @@ function renderContract(results) {
 function exportClauses() {
   const places = { results: "contract terms", aside: "set aside", pending: "not checked" };
   const rows = [["file", "page", "clause", "location", "list_items", "keywords", "section", "verdict", "type",
-    "binds", "explanation", "moved_by_user", "clause_text", "model"]];
+    "binds", "explanation", "moved_by_user", "listed_under", "clause_text", "model"]];
   con.plan.clauses.forEach((clause) => {
     const verdict = answers().verdicts[clause.id] || {};
     const status = statusOf(clause);
@@ -520,9 +567,10 @@ function exportClauses() {
       clause.path.join(" > "), clause.items.join(" "),
       keywordsOf(clause).join("; "), places[sectionOf(clause)],
       VERDICT_NAMES[status] || status, TYPE_NAMES[verdict.type] || "", verdict.binds,
-      verdict.summary, answers().moved.has(clause.id) ? "yes" : "", clause.text, verdict.model]);
+      verdict.summary, answers().moved.has(clause.id) ? "yes" : "", clause.lead || "", clause.text, verdict.model]);
   });
-  saveCsv(rows, currentMode() === "nlp" ? "contract-clauses-nlp.csv" : "contract-clauses.csv");
+  const suffix = { nlp: "-nlp", hybrid: "-hybrid" }[currentMode()] || "";
+  saveCsv(rows, "contract-clauses" + suffix + ".csv");
 }
 
 $("analyse").addEventListener("click", analyse);
@@ -537,4 +585,10 @@ document.querySelectorAll("#modeSwitch button").forEach((button) =>
     applyMode();
   }));
 renderKeywords();
+// Modes built but not offered yet. Take a name out of this list to bring it back.
+const HIDDEN_MODES = ["ai", "nlp"];
+HIDDEN_MODES.forEach((mode) => {
+  document.querySelector('input[name="mode"][value="' + mode + '"]').closest("label").hidden = true;
+  document.querySelector('#modeSwitch [data-mode="' + mode + '"]').hidden = true;
+});
 $("modeHelp").textContent = MODE_HELP[currentMode()];

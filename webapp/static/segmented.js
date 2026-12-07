@@ -16,7 +16,9 @@
   let frame = 0;
   let before = 0;
 
-  const itemsOf = (control) => Array.from(control.querySelectorAll(":scope > label > span, :scope > button"));
+  // Segments that are hidden take no part.
+  const itemsOf = (control) => Array.from(control.querySelectorAll(":scope > label > span, :scope > button"))
+    .filter((item) => item.offsetWidth);
   const selectedOf = (control) => control.querySelector(":scope > input:checked + span, :scope > label > input:checked + span, :scope > button.on");
 
   function keyOf(control) {
