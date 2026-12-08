@@ -27,3 +27,11 @@ Thumbs.db
 # Private documents and anything derived from them
 input/pdfs/
 output/
+
+# Documents, spreadsheets and exports never go into the repository
+*.pdf
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.docx

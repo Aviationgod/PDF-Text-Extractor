@@ -309,3 +309,29 @@ webapp/                   the local upload UI
 Each stage passes dataclasses from `src/models.py` and never reaches into
 another stage's internals; `src/pipeline.py` is the only place that connects
 them.
+
+## Risk Analysis
+
+Open `/risk` (there is a link at the top of the main page). Choose your parameter
+sheet (`.xlsx`) and a contract (`.pdf`). For each topic in the sheet the page
+shows the contract's own wording, and whether it matches or deviates from your
+position. It is a review aid: a person must check every row.
+
+The sheet needs a visible tab with columns titled **Category** and **Position**.
+A number, a clause number and **Risk if Deviated** are used if present. Other
+columns and hidden tabs are not read. No positions are stored in this project.
+
+Two methods can be compared:
+
+- **Shortlist:** a word search picks likely clauses, then the AI reads those.
+  Cheaper, but it can miss wording the search does not expect.
+- **All clauses:** the AI reads the whole contract. Costs more.
+
+Contract wording and your positions are sent to the AI service.
+
+To test with invented data:
+
+```bash
+python -m samples.make_sample
+python -m samples.score output/sample/answer_key.json risk-analysis-all.csv
+```

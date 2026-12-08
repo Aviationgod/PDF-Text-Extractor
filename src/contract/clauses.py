@@ -520,8 +520,11 @@ def _joined(lines: list[_Line]) -> str:
 
 
 def build_clauses(doc_id: str, pages: list[str], matches: list,
-                  styles: list | None = None, outline: list[str] | None = None) -> list[Clause]:
+                  styles: list | None = None, outline: list[str] | None = None,
+                  every: bool = False) -> list[Clause]:
     """The clauses that contain at least one of ``matches``, in document order.
+
+    With ``every``, all clauses are returned, whether or not they have a match.
 
     ``styles`` (each page's line formatting) and ``outline`` (bookmark titles)
     make the headings far more reliable; without them only line shape is used.
@@ -600,7 +603,7 @@ def build_clauses(doc_id: str, pages: list[str], matches: list,
                                            + len(words[-1].text))))
         clause.lead = " › ".join(outside)
 
-    used = [clause for clause in clauses if clause.hits]
+    used = [clause for clause in clauses if every or clause.hits]
     for number, clause in enumerate(used, start=1):
         clause.id = f"{doc_id}~{number}"
     return used

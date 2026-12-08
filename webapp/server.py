@@ -44,7 +44,7 @@ from src.config import load_settings
 from src.ingest.loader import doc_id_for
 from src.pipeline import TOOL_VERSION, run_pipeline
 from src.report import json_writer
-from webapp import ai, hybrid, nlp
+from webapp import ai, hybrid, nlp, risk
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -56,6 +56,7 @@ ASSETS = {
     "/ai.js": "text/javascript; charset=utf-8",
     "/contract.js": "text/javascript; charset=utf-8",
     "/segmented.js": "text/javascript; charset=utf-8",
+    "/risk.js": "text/javascript; charset=utf-8",
 }
 
 # Guards on what one request may contain. The body is base64, so a 120 MB
@@ -202,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             self._send(200, "text/html; charset=utf-8", page)
+        elif self.path == "/risk":
+            self._send(200, "text/html; charset=utf-8", (STATIC / "risk.html").read_bytes())
         elif self.path in ASSETS:
             self._send(200, ASSETS[self.path], (STATIC / self.path[1:]).read_bytes())
         elif self.path == "/api/ai":
@@ -227,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/nlp/analyse": nlp.analyse,
             "/api/hybrid/plan": hybrid.contract_plan,
             "/api/hybrid/analyse": hybrid.contract_analyse,
+            "/api/risk/plan": risk.plan,
+            "/api/risk/analyse": risk.analyse,
         }
         route = routes.get(self.path)
         if route is None:

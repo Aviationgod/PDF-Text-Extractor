@@ -1,0 +1,164 @@
+"""Tests for Risk Analysis. Invented data and a fake provider: no key, no network."""
+
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from samples import make_sample, score
+from src.classify.providers import ProviderError
+from src.classify.runner import Runner
+from src.classify.service import Cache
+from src.risk import report, review
+from src.risk.document import Piece, _cut
+from src.risk.sheet import SheetError, read_sheet
+from src.risk.shortlist import shortlist
+from webapp import ai, risk
+
+
+class Fake:
+    """Says every topic deviates, pointing at the first clause it is shown."""
+
+    name, model, min_interval = "fake", "fake-1", 0.0
+
+    def __init__(self, fail_after: int | None = None) -> None:
+        self.calls: list[dict] = []
+        self.fail_after = fail_after
+
+    def complete_json(self, system, user, schema):
+        sent = json.loads(user)
+        self.calls.append(sent)
+        if self.fail_after is not None and len(self.calls) > self.fail_after:
+            raise ProviderError("down", "fatal")
+        if "headings" in sent:
+            return {"results": [{"t": t["t"], "ids": []} for t in sent["topics"]]}
+        if system.endswith(review.FOUND_ONLY):
+            return {"results": []}
+        first = sent["clauses"][0]["id"]
+        return {"results": [{"t": t["t"], "ids": [first], "status": review.DEVIATES, "reason": "r"}
+                            for t in sent["topics"]]}
+
+
+def sample():
+    sheet = read_sheet(make_sample.sheet_bytes())
+    pieces = risk.pieces_of(risk._extract(make_sample.contract_bytes()))
+    return sheet, pieces
+
+
+class RiskTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sheet, cls.pieces = sample()
+
+    def test_sheet_reads_only_the_five_columns_of_visible_sheets(self):
+        self.assertEqual([p.category for p in self.sheet.parameters],
+                         [t[0] for t in make_sample.TOPICS])
+        self.assertNotIn("not to be read", json.dumps([p.__dict__ for p in self.sheet.parameters]))
+        with self.assertRaises(SheetError):
+            read_sheet(b"not a spreadsheet")
+
+    def test_every_clause_is_kept_with_its_number_and_page(self):
+        numbers = [p.number for p in self.pieces]
+        for _, clauses in make_sample.TERMS.items():
+            for number, text in clauses:
+                self.assertIn(number, numbers)
+                piece = self.pieces[numbers.index(number)]
+                self.assertIn(" ".join(text.split()[-4:]), piece.text)
+                self.assertGreater(piece.page, 0)
+
+    def test_long_text_is_split_without_loss(self):
+        text = "The part shall be checked. " * 200
+        parts = _cut(text.strip(), 500)
+        self.assertTrue(all(len(p) <= 500 for p in parts))
+        self.assertEqual(" ".join(parts), text.strip())
+
+    def test_all_method_sends_each_clause_once_within_the_budget(self):
+        requests = review.requests_for("all", self.sheet.parameters, self.pieces)
+        self.assertGreater(len(requests), 1)
+        self.assertEqual([p.id for r in requests for p in r.pieces], [p.id for p in self.pieces])
+        self.assertTrue(all(r.tokens() <= review.request_tokens() for r in requests))
+
+    def test_shortlist_is_smaller_and_leaves_out_filler(self):
+        cost = {m: review.estimate(m, self.sheet.parameters, self.pieces) for m in review.METHODS}
+        self.assertLess(cost["shortlist"]["tokens"], cost["all"]["tokens"])
+        chosen = shortlist(self.sheet.parameters, self.pieces)
+        arbitration = [t[0] for t in make_sample.TOPICS].index("Arbitration of Disputes")
+        self.assertIn("9.2", [p.number for p in chosen[str(arbitration)]])
+
+    def test_second_look_lists_every_clause_of_a_long_contract(self):
+        long = [Piece(str(n), str(n), "", 1, "Plain wording about the goods. " * 4) for n in range(1, 600)]
+        requests = review._look_requests(self.sheet.parameters, long, ["0", "1"])
+        self.assertGreater(len(requests), 1)
+        listed = [h["id"] for user, _ in requests for h in json.loads(user)["headings"]]
+        self.assertEqual(listed, [p.id for p in long])
+
+    def test_failed_requests_are_not_reported_as_not_found(self):
+        result = review.analyse("all", self.sheet.parameters, self.pieces,
+                                Runner([Fake(fail_after=1)]), Cache())
+        self.assertEqual({f["status"] for f in result["findings"]}, {review.NOT_ANALYSED})
+
+    def test_all_answered_and_nothing_found_means_not_found(self):
+        result = review.analyse("all", self.sheet.parameters, self.pieces, Runner([Fake()]), Cache())
+        self.assertEqual({f["status"] for f in result["findings"]}, {review.NOT_FOUND})
+
+    def test_saved_answers_are_reused(self):
+        cache = Cache()
+        for expected in (False, True):
+            provider = Fake()
+            result = review.analyse("shortlist", self.sheet.parameters, self.pieces,
+                                    Runner([provider]), cache)
+            self.assertEqual(not provider.calls, expected)
+        self.assertGreater(result["saved"], 0)
+
+    def test_a_deviation_anywhere_wins(self):
+        merged = review._merge([
+            {"status": review.MATCHES, "ids": ["2"], "reason": "same"},
+            {"status": review.DEVIATES, "ids": ["9"], "reason": "worse"}])
+        self.assertEqual((merged["status"], merged["ids"], merged["reason"]),
+                         (review.DEVIATES, ["2", "9"], "worse"))
+
+    def test_findings_that_point_at_nothing_are_dropped(self):
+        reply = {"results": [{"t": "0", "ids": ["999"], "status": review.MATCHES, "reason": ""}]}
+        self.assertEqual(review._valid(reply, {"0": None}, {"1"}), {})
+
+    def test_rows_copy_the_document_and_score_against_the_key(self):
+        piece = Piece("1", "9.1", "Law", 3, "Exact wording.")
+        findings = [{"status": review.MATCHES, "ids": ["1"], "reason": "", "partial": False}]
+        rows = report.rows(self.sheet, [piece], findings)
+        table = report.table(self.sheet, rows)
+        self.assertEqual(table[0][1], "Category")
+        self.assertEqual(table[1][3], "Exact wording.")
+        result = score.score(make_sample.answer_key()[:1], [dict(zip(table[0], table[1]))])
+        self.assertEqual((result["clauses_found"], result["status_right"]), (1, 1))
+
+    def test_web_plan_and_analysis(self):
+        upload = lambda name, data: {"name": name, "data": base64.b64encode(data).decode()}
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(ai, "configured_providers", lambda: [Fake()]), \
+                mock.patch.object(ai, "load_settings") as settings:
+            from src.config import load_settings
+            import dataclasses
+            settings.return_value = dataclasses.replace(load_settings(), output_dir=Path(folder))
+            planned = risk.plan({"sheet": upload("p.xlsx", make_sample.sheet_bytes()),
+                                 "contract": upload("c.pdf", make_sample.contract_bytes())})
+            self.assertEqual(planned["topics"], len(make_sample.TOPICS))
+            job = risk.analyse({"plan_id": planned["plan_id"], "method": "shortlist"})
+            for _ in range(200):
+                job = ai.job_status(job["job_id"])
+                if job["state"] != "running":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(job["state"], "finished", job["error"])
+            self.assertEqual(len(job["result"]["rows"]), len(make_sample.TOPICS))
+
+
+if __name__ == "__main__":
+    unittest.main()
