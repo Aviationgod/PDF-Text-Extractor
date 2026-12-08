@@ -164,6 +164,7 @@ class Groq:
     tokens_per_minute = 8000  # until the first reply tells us the real limit
     reply_allowance = 1500    # tokens the answer and reasoning may use
     reasoning_effort = ""     # "low" spends fewer tokens; "" is the default
+    temperature = None
 
     def __init__(self, key: str, model: str) -> None:
         self.key = key
@@ -204,6 +205,7 @@ class Groq:
             {"Authorization": f"Bearer {self.key}"},
             {
                 **extra,
+                **({} if self.temperature is None else {"temperature": self.temperature}),
                 "model": self.model,
                 "messages": [
                     {"role": "system", "content": system},

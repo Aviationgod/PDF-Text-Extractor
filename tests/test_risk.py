@@ -40,8 +40,9 @@ class Fake:
             raise ProviderError("down", "fatal")
         if "headings" in sent:
             return {"results": [{"t": t["t"], "ids": []} for t in sent["topics"]]}
-        if system.endswith(review.FOUND_ONLY):
-            return {"results": []}
+        if review.PART in system:
+            return {"results": [{"t": t["t"], "ids": [], "status": review.NOT_FOUND, "reason": ""}
+                                for t in sent["topics"]]}
         first = sent["clauses"][0]["id"]
         return {"results": [{"t": t["t"], "ids": [first], "status": review.DEVIATES, "reason": "r"}
                             for t in sent["topics"]]}
@@ -98,12 +99,29 @@ class RiskTests(unittest.TestCase):
         requests = review._look_requests(self.sheet.parameters, long, ["0", "1"])
         self.assertGreater(len(requests), 1)
         listed = [h["id"] for user, _ in requests for h in json.loads(user)["headings"]]
-        self.assertEqual(listed, [p.id for p in long])
+        self.assertEqual(listed, ["c" + p.id for p in long])
 
     def test_failed_requests_are_not_reported_as_not_found(self):
         result = review.analyse("all", self.sheet.parameters, self.pieces,
                                 Runner([Fake(fail_after=1)]), Cache())
         self.assertEqual({f["status"] for f in result["findings"]}, {review.NOT_ANALYSED})
+
+    def test_unusable_or_missing_answers_are_not_reported_as_not_found(self):
+        class Silent(Fake):
+            def complete_json(self, system, user, schema):
+                self.calls.append(json.loads(user))
+                return {"results": []}
+
+        class ByNumber(Fake):
+            def complete_json(self, system, user, schema):
+                sent = json.loads(user)
+                return {"results": [{"t": t["t"], "ids": ["9.1"], "status": review.MATCHES,
+                                     "reason": "r"} for t in sent["topics"]]}
+
+        for provider in (Silent(), ByNumber()):
+            result = review.analyse("all", self.sheet.parameters, self.pieces,
+                                    Runner([provider]), Cache())
+            self.assertEqual({f["status"] for f in result["findings"]}, {review.NOT_ANALYSED})
 
     def test_all_answered_and_nothing_found_means_not_found(self):
         result = review.analyse("all", self.sheet.parameters, self.pieces, Runner([Fake()]), Cache())
@@ -126,7 +144,7 @@ class RiskTests(unittest.TestCase):
                          (review.DEVIATES, ["2", "9"], "worse"))
 
     def test_findings_that_point_at_nothing_are_dropped(self):
-        reply = {"results": [{"t": "0", "ids": ["999"], "status": review.MATCHES, "reason": ""}]}
+        reply = {"results": [{"t": "0", "ids": ["c999"], "status": review.MATCHES, "reason": ""}]}
         self.assertEqual(review._valid(reply, {"0": None}, {"1"}), {})
 
     def test_rows_copy_the_document_and_score_against_the_key(self):
