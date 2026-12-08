@@ -238,7 +238,8 @@ class _Asker:
 
     def __call__(self, system: str, user: str, schema: dict, allowance: int, check):
         keys = {p.name: hashlib.sha256("\x00".join(
-            (p.name, p.model, system, user, _dump(schema))).encode("utf-8")).hexdigest()
+            (p.name, p.model, getattr(p, "reasoning_effort", ""), system, user,
+             _dump(schema))).encode("utf-8")).hexdigest()
             for p in self.runner.providers}
         for key in keys.values():
             if key in self.cache.data:

@@ -136,6 +136,14 @@ class RiskTests(unittest.TestCase):
             self.assertEqual(not provider.calls, expected)
         self.assertGreater(result["saved"], 0)
 
+    def test_saved_answers_are_not_reused_at_another_thinking_level(self):
+        cache = Cache()
+        for effort in ("low", "medium"):
+            provider = Fake()
+            provider.reasoning_effort = effort
+            review.analyse("all", self.sheet.parameters, self.pieces, Runner([provider]), cache)
+            self.assertTrue(provider.calls)
+
     def test_a_deviation_anywhere_wins(self):
         merged = review._merge([
             {"status": review.MATCHES, "ids": ["2"], "reason": "same"},
