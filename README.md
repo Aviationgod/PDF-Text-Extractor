@@ -325,7 +325,13 @@ Two methods can be compared:
 
 - **Shortlist:** a word search picks likely clauses, then the AI reads those.
   Cheaper, but it can miss wording the search does not expect.
-- **All clauses:** the AI reads the whole contract. Costs more.
+- **All clauses:** the AI reads the whole contract, then reads each finding a
+  second time on its own, and retries topics it found nowhere on the clauses a
+  word search picks for them. Where the two readings disagree on whether a
+  topic is covered, it is marked unclear. Costs more.
+
+The contract is shown beside the results. Select a clause to open its page with
+the wording highlighted.
 
 Contract wording and your positions are sent to the AI service.
 

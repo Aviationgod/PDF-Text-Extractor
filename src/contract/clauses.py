@@ -27,6 +27,7 @@ PLAIN_LIMIT = 700
 _NUMBER = re.compile(
     r"^(?:"
     r"(?P<num>\d{1,3}(?:\.\d{1,3})+\.?|\d{1,3}\.)(?=\s+[\"'“(\[]?[A-Z])"
+    r"|(?P<bare>\d{1,2})(?=\s+[A-Z][A-Z ,&/()\-]{3,}(?:\s.{0,30})?$)"
     r"|(?P<word>(?:ARTICLE|SECTION|CLAUSE|SCHEDULE|ANNEX(?:URE)?|EXHIBIT|APPENDIX|"
     r"Article|Section|Clause|Schedule|Annex(?:ure)?|Exhibit|Appendix|"
     r"ATTACHMENT|Attachment)"
@@ -106,26 +107,46 @@ def _lines(pages: list[str]) -> list[_Line]:
                 # One character for one, so keyword positions stay true.
                 here.append(_Line(page_no, offset, _SYMBOL_BULLET.sub(r"\1•", text)))
             offset += len(text) + 1
-        _mark_contents(here)
+        _mark_contents(here, carried=bool(found) and found[-1].toc and found[-1].page == page_no - 1)
         for line in here:
             match = _NUMBER.match(line.text)
             if match:
-                line.number = (match.group("num") or match.group("word")).rstrip(".")
+                line.number = _number_text(match)
                 line.word = bool(match.group("word"))
         found.extend(here)
     return found
 
 
-def _mark_contents(lines: list[_Line]) -> None:
+def _number_text(match: re.Match) -> str:
+    return (match.group("num") or match.group("bare") or match.group("word")).rstrip(".")
+
+
+def _mark_contents(lines: list[_Line], carried: bool = False) -> None:
     """Flag table-of-contents lines on one page."""
     for line in lines:
         line.toc = bool(_LEADER.search(line.text.strip()))
+    title = next((i for i, line in enumerate(lines[:4])
+                  if _CONTENTS.match(line.text.strip())), -1 if carried else None)
+    if title is None:
+        return
     # A page titled "Contents" whose lines mostly end in a page number.
-    if any(_CONTENTS.match(line.text.strip()) for line in lines[:4]):
-        numbered = [line for line in lines if _ENDS_IN_PAGE.search(line.text.strip())]
-        if len(numbered) >= max(3, len(lines) // 2):
-            for line in numbered:
-                line.toc = True
+    numbered = [line for line in lines if _ENDS_IN_PAGE.search(line.text.strip())]
+    if len(numbered) >= max(3, len(lines) // 2):
+        for line in numbered:
+            line.toc = True
+        return
+    # A list of short titles under that title, with no page numbers at all.
+    run = []
+    for line in lines[title + 1:]:
+        text = line.text.strip()
+        if len(text) > 90 or text.endswith((".", ";", ",", ":")):
+            break
+        run.append(line)
+    if len(run) >= 5 or (carried and len(run) >= 2 and len(run) == len(lines)):
+        if title >= 0:
+            lines[title].toc = True
+        for line in run:
+            line.toc = True
 
 
 def _body(line: _Line) -> str:
@@ -180,7 +201,7 @@ def _listed(lines: list[_Line], outline: list[str]) -> dict[str, str]:
         match = _NUMBER.match(text)
         if not match:
             continue
-        number = (match.group("num") or match.group("word")).rstrip(".")
+        number = _number_text(match)
         title = _key(re.sub(r"[\s.…]+(?:\d{1,4}|[ivxl]{1,6})?$", "", text[match.end():]))
         if title:
             entries[number] = title

@@ -11,14 +11,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pymupdf
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from samples import make_sample, score
 from src.classify.providers import ProviderError
 from src.classify.runner import Runner
 from src.classify.service import Cache
+from src.contract.clauses import RULE_TOC, build_clauses
 from src.risk import report, review
 from src.risk.document import Piece, _cut
+from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
 from src.risk.shortlist import shortlist
 from webapp import ai, risk
@@ -40,7 +44,7 @@ class Fake:
             raise ProviderError("down", "fatal")
         if "headings" in sent:
             return {"results": [{"t": t["t"], "ids": []} for t in sent["topics"]]}
-        if review.PART in system:
+        if review.PART in system or review.CHECK in system:
             return {"results": [{"t": t["t"], "ids": [], "status": review.NOT_FOUND, "reason": ""}
                                 for t in sent["topics"]]}
         first = sent["clauses"][0]["id"]
@@ -143,6 +147,71 @@ class RiskTests(unittest.TestCase):
             provider.reasoning_effort = effort
             review.analyse("all", self.sheet.parameters, self.pieces, Runner([provider]), cache)
             self.assertTrue(provider.calls)
+
+    def test_what_only_the_closer_look_finds_is_left_unclear(self):
+        class SecondTime(Fake):
+            def complete_json(self, system, user, schema):
+                reply = super().complete_json(system, user, schema)
+                if review.CHECK in system:
+                    first = self.calls[-1]["clauses"][0]["id"]
+                    for entry in reply["results"]:
+                        entry.update(ids=[first], status=review.DEVIATES, reason="later")
+                return reply
+
+        result = review.analyse("all", self.sheet.parameters, self.pieces,
+                                Runner([SecondTime()]), Cache())
+        self.assertIn((review.UNCLEAR, "Found only on a second search: check manually. later"),
+                      {(f["status"], f["reason"]) for f in result["findings"]})
+
+    def test_a_finding_the_closer_look_rejects_is_left_unclear(self):
+        class Doubting(Fake):
+            def complete_json(self, system, user, schema):
+                reply = super().complete_json(system, user, schema)
+                if review.PART in system:
+                    first = self.calls[-1]["clauses"][0]["id"]
+                    for entry in reply["results"]:
+                        entry.update(ids=[first], status=review.MATCHES, reason="same")
+                return reply
+
+        result = review.analyse("all", self.sheet.parameters, self.pieces,
+                                Runner([Doubting()]), Cache())
+        self.assertEqual({f["status"] for f in result["findings"]}, {review.UNCLEAR})
+        self.assertTrue(all(f["ids"] for f in result["findings"]))
+
+    def test_each_clause_is_found_on_its_page(self):
+        with pymupdf.open(stream=make_sample.contract_bytes(), filetype="pdf") as document:
+            # Every sixth clause, and one that carries on over a page: reading
+            # the highlighted words back is slow.
+            for piece in self.pieces[::6] + [p for p in self.pieces if p.number == "2.13"]:
+                marked = locate(document, piece)
+                self.assertIn(piece.page, marked)
+                words = " ".join(
+                    document[piece.page - 1].get_textbox(pymupdf.Rect(r))
+                    for r in marked[piece.page]["rects"])
+                self.assertIn(piece.text.split()[0], words)
+
+    def test_a_contents_list_without_page_numbers_does_not_upset_numbering(self):
+        pages = ["Contents\n1. Goods\n1.1 Parts\n1.2 Labels\n2. Money\n2.1 Invoices\n2.2 Dates to be agreed",
+                 "1.1 Parts\nThe parts shall be new.\n1.2 Labels\nEach crate shall be labelled.\n3 PACKING AND CARRIAGE\nCrates shall be closed."]
+        clauses = build_clauses("d", pages, [], every=True)
+        self.assertTrue(all(c.rule == RULE_TOC for c in clauses if c.page == 1 and c.number))
+        body = {(c.number or c.section, c.text) for c in clauses if c.page == 2 and not c.rule}
+        self.assertIn(("1.1", "The parts shall be new."), {(n, t.split("Parts ")[-1]) for n, t in body})
+        self.assertIn("3", {c.number for c in clauses if c.page == 2})
+
+    def test_page_and_highlights_are_served_for_a_planned_contract(self):
+        upload = lambda name, data: {"name": name, "data": base64.b64encode(data).decode()}
+        planned = risk.plan({"sheet": upload("p.xlsx", make_sample.sheet_bytes()),
+                             "contract": upload("c.pdf", make_sample.contract_bytes())})
+        self.assertGreater(planned["pages"], 1)
+        self.assertTrue(risk.page_image(planned["plan_id"], 1, 600).startswith(b"\x89PNG"))
+        found = risk.marks(planned["plan_id"], "1")
+        self.assertTrue(found["pages"][str(found["page"])]["rects"])
+        for bad in (lambda: risk.page_image(planned["plan_id"], 999, 600),
+                    lambda: risk.page_image("nobody", 1, 600),
+                    lambda: risk.marks(planned["plan_id"], "none")):
+            with self.assertRaises(ai.AiError):
+                bad()
 
     def test_a_deviation_anywhere_wins(self):
         merged = review._merge([

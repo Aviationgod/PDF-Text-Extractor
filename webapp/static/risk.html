@@ -57,6 +57,8 @@
           <button type="button" class="btn large" id="stop" hidden>Stop</button>
         </div>
       </div>
+      <p class="muted" style="margin-top:12px">Shortlist reads only the clauses a word search picks. All clauses reads
+        every one, then checks each finding a second time.</p>
       <p class="fine">The contract wording sent and your positions go to the AI service. On free plans
         the provider may keep them. Check the results: this is a review aid, not legal advice.</p>
     </section>
@@ -68,6 +70,22 @@
     <p class="note" id="problems" hidden></p>
     <section id="results"></section>
   </section>
+
+  <aside class="viewer" id="viewer" aria-label="The contract" hidden>
+    <div class="viewer-head">
+      <strong id="viewerName">Contract</strong>
+      <span class="viewer-nav">
+        <button type="button" class="btn small" id="prevPage" aria-label="Previous page">‹</button>
+        <input type="number" id="pageNo" min="1" value="1" aria-label="Page number" />
+        <span id="pageCount" class="muted"></span>
+        <button type="button" class="btn small" id="nextPage" aria-label="Next page">›</button>
+        <button type="button" class="btn small" id="zoomOut" aria-label="Smaller">−</button>
+        <button type="button" class="btn small" id="zoomIn" aria-label="Larger">+</button>
+      </span>
+    </div>
+    <p class="viewer-note" id="viewerNote" hidden></p>
+    <div class="viewer-body" id="viewerBody" tabindex="0"></div>
+  </aside>
 </main>
 
 <script src="/risk.js"></script>

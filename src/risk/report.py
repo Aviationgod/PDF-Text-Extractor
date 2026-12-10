@@ -32,7 +32,7 @@ def rows(sheet: Sheet, pieces: list[Piece], findings: list[dict]) -> list[dict]:
             "status": finding["status"],
             "label": LABELS[finding["status"]],
             "reason": reason,
-            "clauses": [{"number": p.number, "heading": p.heading, "page": p.page, "text": p.text}
+            "clauses": [{"id": p.id, "number": p.number, "heading": p.heading, "page": p.page, "text": p.text}
                         for p in found],
         })
     return out

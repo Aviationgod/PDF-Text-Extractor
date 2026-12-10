@@ -6,6 +6,9 @@ const $ = (id) => document.getElementById(id);
 const METHOD_NAMES = { shortlist: "Shortlist", all: "All clauses" };
 const TONES = { MATCHES: "CONTRACT_TERM", DEVIATES: "IRRELEVANT" };
 
+// The contract beside the findings.
+const viewer = { page: 1, zoom: 1, marks: {}, selected: null };
+
 let plan = null;
 let job = null;
 let view = null; // a method, or "differences"
@@ -57,7 +60,8 @@ function showEstimate() {
   if (!plan) return;
   const cost = plan.estimates[method()];
   const minutes = Math.max(1, Math.round(cost.seconds / 60));
-  $("estimate").textContent = cost.requests + " requests, about " + cost.tokens.toLocaleString("en-US") + " tokens";
+  const most = method() === "all" ? "Up to " : "";  // the second reading depends on what the first finds
+  $("estimate").textContent = most + cost.requests + " requests, about " + cost.tokens.toLocaleString("en-US") + " tokens";
   $("estimateSub").textContent = plan.topics + " topics, " + plan.clauses + " clauses in " +
     plan.contract + ". About " + minutes + " min on the free plan.";
 }
@@ -69,6 +73,7 @@ async function prepare() {
   view = null;
   Object.keys(results).forEach((key) => delete results[key]);
   $("choice").hidden = true;
+  closeViewer();
   render();
   if (!sheet || !contract) return;
   say("Reading the files on this computer…");
@@ -81,6 +86,7 @@ async function prepare() {
   say(plan.providers.length ? "" : "No API key found: add GROQ_API_KEY to the .env file.", !plan.providers.length);
   $("choice").hidden = false;
   showEstimate();
+  openViewer();
 }
 
 $("sheet").addEventListener("change", prepare);
@@ -137,8 +143,10 @@ function differences() {
 
 function found(row) {
   return row.clauses.map((clause) =>
+    '<div class="found' + (clause.id === viewer.selected ? " on" : "") + '" role="button" tabindex="0" data-clause="' +
+    escapeHtml(clause.id) + '" title="Show in the contract">' +
     '<p class="where">' + escapeHtml([clause.number && "Clause " + clause.number, clause.heading,
-      "page " + clause.page].filter(Boolean).join(" · ")) + '</p><p class="wording">' + escapeHtml(clause.text) + "</p>").join("");
+      "page " + clause.page].filter(Boolean).join(" · ")) + '</p><p class="wording">' + escapeHtml(clause.text) + "</p></div>").join("");
 }
 
 function verdict(row) {
@@ -201,3 +209,158 @@ $("csv").addEventListener("click", () => {
   link.click();
   URL.revokeObjectURL(link.href);
 });
+
+// --- the contract panel ------------------------------------------------
+// Every page sits one under the other, at its own shape, so the panel scrolls
+// like any reader. A page's picture is fetched only when it comes near.
+
+const GAP = 14; // the panel's padding
+
+function openViewer() {
+  viewer.page = 1;
+  viewer.marks = {};
+  viewer.selected = null;
+  document.body.classList.add("split");
+  $("viewer").hidden = false;
+  $("viewerName").textContent = plan.contract;
+  $("pageCount").textContent = "/ " + plan.pages;
+  $("pageNo").max = plan.pages;
+  note("");
+  $("viewerBody").innerHTML = plan.sizes.map(([width, height], i) =>
+    '<div class="page"><img alt="Page ' + (i + 1) + '" loading="lazy" style="aspect-ratio:' +
+    Number(width) + " / " + Number(height) + '" /></div>').join("");
+  layout();
+  $("viewerBody").scrollTop = 0;
+  showPageNumber(1);
+}
+
+function closeViewer() {
+  document.body.classList.remove("split");
+  $("viewer").hidden = true;
+  $("viewerBody").innerHTML = "";
+}
+
+const pageBoxes = () => $("viewerBody").querySelectorAll(".page");
+
+// Size every page for the panel and the zoom.
+function layout() {
+  if (!plan || $("viewer").hidden) return;
+  const shown = Math.max(240, ($("viewerBody").clientWidth - 2 * GAP) * viewer.zoom);
+  const pixels = Math.min(2000, Math.round(shown * (window.devicePixelRatio || 1)));
+  pageBoxes().forEach((box, i) => {
+    box.style.width = shown + "px";
+    const source = "/api/risk/page?plan=" + encodeURIComponent(plan.plan_id) + "&n=" + (i + 1) + "&w=" + pixels;
+    const image = box.querySelector("img");
+    if (image.getAttribute("src") !== source) image.src = source;
+  });
+}
+
+function zoom(factor) {
+  const body = $("viewerBody");
+  const place = body.scrollTop / Math.max(1, body.scrollHeight);
+  viewer.zoom = Math.max(.6, Math.min(3, viewer.zoom * factor));
+  layout();
+  body.scrollTop = place * body.scrollHeight;
+}
+
+function note(message) {
+  $("viewerNote").hidden = !message;
+  $("viewerNote").textContent = message || "";
+}
+
+function showPageNumber(number) {
+  viewer.page = number;
+  if (document.activeElement !== $("pageNo")) $("pageNo").value = number;
+  $("prevPage").disabled = number <= 1;
+  $("nextPage").disabled = number >= plan.pages;
+}
+
+function goToPage(number) {
+  if (!plan) return;
+  const wanted = Math.max(1, Math.min(plan.pages, Math.round(number) || 1));
+  $("viewerBody").scrollTo({ top: pageBoxes()[wanted - 1].offsetTop - GAP });
+  $("pageNo").value = wanted;
+  showPageNumber(wanted);
+}
+
+function drawMarks() {
+  $("viewerBody").querySelectorAll(".mark").forEach((node) => node.remove());
+  const boxes = pageBoxes();
+  Object.entries(viewer.marks).forEach(([number, here]) => {
+    here.rects.forEach(([x0, y0, x1, y1]) => {
+      const node = document.createElement("div");
+      node.className = "mark";
+      node.style.left = (100 * x0 / here.width) + "%";
+      node.style.top = (100 * y0 / here.height) + "%";
+      node.style.width = (100 * (x1 - x0) / here.width) + "%";
+      node.style.height = (100 * (y1 - y0) / here.height) + "%";
+      boxes[number - 1].appendChild(node);
+    });
+  });
+}
+
+function select(id) {
+  viewer.selected = id;
+  viewer.marks = {};
+  document.querySelectorAll(".found").forEach((node) => node.classList.toggle("on", node.dataset.clause === id));
+  drawMarks();
+  note("");
+}
+
+// Show a clause in the contract; choosing the shown one again clears it.
+async function showClause(id) {
+  if (!plan) return;
+  if (viewer.selected === id) {
+    select(null);
+    return;
+  }
+  select(id);
+  try {
+    const data = await call("/api/risk/marks?plan=" + encodeURIComponent(plan.plan_id) + "&id=" + encodeURIComponent(id));
+    if (viewer.selected !== id) return;
+    viewer.marks = data.pages;
+    drawMarks();
+    const pages = Object.keys(data.pages).map(Number).sort((a, b) => a - b);
+    if (!pages.length) {
+      note("This wording could not be placed on the page; showing the page it starts on.");
+      goToPage(data.page);
+      return;
+    }
+    if (pages.length > 1) note("This clause continues over pages " + pages.join(", ") + ".");
+    // Bring the first highlighted line a third of the way down the panel.
+    const first = data.pages[pages[0]];
+    const box = pageBoxes()[pages[0] - 1];
+    const body = $("viewerBody");
+    const line = Math.min(...first.rects.map((rect) => rect[1]));
+    body.scrollTo({ top: box.offsetTop + box.offsetHeight * line / first.height - body.clientHeight / 3, behavior: "smooth" });
+  } catch (error) {
+    note(error.message);
+  }
+}
+
+$("results").addEventListener("click", (event) => {
+  const node = event.target.closest("[data-clause]");
+  // Dragging to copy wording is not a click on the clause.
+  if (node && !String(window.getSelection())) showClause(node.dataset.clause);
+});
+$("results").addEventListener("keydown", (event) => {
+  const node = event.target.closest("[data-clause]");
+  if (node && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    showClause(node.dataset.clause);
+  }
+});
+$("viewerBody").addEventListener("scroll", () => {
+  if (!plan) return;
+  const body = $("viewerBody");
+  const line = body.scrollTop + body.clientHeight / 3;
+  let number = 1;
+  pageBoxes().forEach((box, i) => { if (box.offsetTop <= line) number = i + 1; });
+  showPageNumber(number);
+});
+window.addEventListener("resize", layout);
+$("prevPage").addEventListener("click", () => goToPage(viewer.page - 1));
+$("nextPage").addEventListener("click", () => goToPage(viewer.page + 1));
+$("pageNo").addEventListener("change", () => goToPage(Number($("pageNo").value)));
+$("zoomIn").addEventListener("click", () => zoom(1.25));
+$("zoomOut").addEventListener("click", () => zoom(.8));

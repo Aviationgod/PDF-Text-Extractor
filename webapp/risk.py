@@ -1,7 +1,8 @@
 """Risk Analysis for the web app.
 
 The sheet and the contract are held in this process's memory only. The PDF is
-written to a temporary folder for extraction and removed straight afterwards.
+written to a temporary folder for extraction and removed straight afterwards;
+its bytes stay in memory so the page can be shown beside the findings.
 Saved answers (ids, statuses and short reasons) go under ``output/``, which is
 never committed.
 """
@@ -18,12 +19,15 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 
+import pymupdf
+
 from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract.review import load_limits
 from src.pipeline import run_pipeline
 from src.risk import report, review
 from src.risk.document import pieces_of
+from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
 from webapp import ai
 
@@ -73,15 +77,18 @@ def plan(payload: dict) -> dict:
         raise ai.AiError(400, "no text was found in the PDF (a scan needs OCR first)")
     plan_id = secrets.token_urlsafe(12)
     with _lock:
-        _plans[plan_id] = (sheet, pieces)
+        _plans[plan_id] = (sheet, pieces, content)
         while len(_plans) > MAX_PLANS:
             _plans.popitem(last=False)
     limit = load_limits().tokens_per_minute
+    sizes = _page_sizes(content)
     return {
         "plan_id": plan_id,
         "contract": name,
         "topics": len(sheet.parameters),
         "clauses": len(pieces),
+        "pages": len(sizes),
+        "sizes": sizes,
         "estimates": {m: review.estimate(m, sheet.parameters, pieces, limit) for m in review.METHODS},
         "providers": [f"{p.name}/{p.model}" for p in ai.configured_providers()],
     }
@@ -101,7 +108,7 @@ def analyse(payload: dict) -> dict:
     providers = ai.configured_providers()
     if not providers:
         raise ai.AiError(400, "no API key found: add GROQ_API_KEY to the .env file")
-    sheet, pieces = held
+    sheet, pieces, _ = held
 
     def work(runner: Runner, job: ai.Job) -> dict:
         cache = Cache(ai.load_settings().output_dir / "cache" / "risk.json")
@@ -110,3 +117,39 @@ def analyse(payload: dict) -> dict:
         return {**result, "method": method, "rows": rows, "table": report.table(sheet, rows)}
 
     return ai._start(providers, work)
+
+
+def _held(plan_id) -> tuple:
+    with _lock:
+        held = _plans.get(plan_id) if isinstance(plan_id, str) else None
+    if held is None:
+        raise ai.AiError(404, "those files are no longer held: choose them again")
+    return held
+
+
+def _page_sizes(content: bytes) -> list[list[float]]:
+    """Each page's width and height, so the panel can lay them out unloaded."""
+    with pymupdf.open(stream=content, filetype="pdf") as document:
+        return [[page.rect.width, page.rect.height] for page in document]
+
+
+def page_image(plan_id: str, number: int, width: int) -> bytes:
+    """One page of the contract as a PNG, ``width`` pixels across."""
+    _, _, content = _held(plan_id)
+    width = max(300, min(width, 2000))
+    with pymupdf.open(stream=content, filetype="pdf") as document:
+        if not 1 <= number <= document.page_count:
+            raise ai.AiError(404, "there is no such page")
+        page = document[number - 1]
+        zoom = width / page.rect.width
+        return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+
+
+def marks(plan_id: str, clause_id: str) -> dict:
+    """Where a clause is printed: rectangles per page, in the page's own units."""
+    _, pieces, content = _held(plan_id)
+    piece = next((p for p in pieces if p.id == clause_id), None)
+    if piece is None:
+        raise ai.AiError(404, "there is no such clause")
+    with pymupdf.open(stream=content, filetype="pdf") as document:
+        return {"page": piece.page, "pages": {str(n): v for n, v in locate(document, piece).items()}}

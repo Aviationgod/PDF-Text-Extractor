@@ -39,6 +39,7 @@ import shutil
 import tempfile
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from src.config import load_settings
 from src.ingest.loader import doc_id_for
@@ -207,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "text/html; charset=utf-8", (STATIC / "risk.html").read_bytes())
         elif self.path in ASSETS:
             self._send(200, ASSETS[self.path], (STATIC / self.path[1:]).read_bytes())
+        elif self.path.startswith("/api/risk/"):
+            self._risk_view()
         elif self.path == "/api/ai":
             self._send_json(200, ai.status())
         elif self.path.startswith("/api/job?id="):
@@ -218,6 +221,24 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "version": TOOL_VERSION})
         else:
             self._send(404, "text/plain; charset=utf-8", b"not found")
+
+    def _risk_view(self) -> None:
+        """The contract beside the findings: a page image, or where a clause sits."""
+        url = urlparse(self.path)
+        query = {key: values[0] for key, values in parse_qs(url.query).items()}
+        try:
+            if url.path == "/api/risk/page":
+                image = risk.page_image(query.get("plan", ""), int(query.get("n", "0")),
+                                        int(query.get("w", "900")))
+                self._send(200, "image/png", image)
+            elif url.path == "/api/risk/marks":
+                self._send_json(200, risk.marks(query.get("plan", ""), query.get("id", "")))
+            else:
+                self._send(404, "text/plain; charset=utf-8", b"not found")
+        except ValueError:
+            self._send_json(400, {"error": "the request could not be understood"})
+        except ai.AiError as exc:
+            self._send_json(exc.status, {"error": str(exc)})
 
     def do_POST(self) -> None:  # noqa: N802
         routes = {
