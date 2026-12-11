@@ -8,6 +8,7 @@ from collections import Counter
 
 import pymupdf
 
+from src.risk import tables
 from src.risk.document import Piece
 
 MIN_RUN = 3        # words that must agree in a row to count as the same wording
@@ -27,10 +28,11 @@ def _tokens(text: str) -> list[str]:
     return [t for t in map(_norm, text.split()) if t]
 
 
-def _page_words(page) -> tuple[list[str], list[tuple]]:
-    """The page's words, normalised, beside their positions."""
+def _page_words(page, found: list) -> tuple[list[str], list[tuple]]:
+    """The page's words, normalised, beside their positions, in the order the
+    clauses were read in."""
     kept, boxes = [], []
-    for word in page.get_text("words", sort=True):
+    for word in tables.words(page, found):
         token = _norm(word[4])
         if token:
             kept.append(token)
@@ -94,12 +96,14 @@ def _lines(boxes: list[tuple], at: list[int]) -> list[list[float]]:
     return list(rows.values())
 
 
-def locate(document: pymupdf.Document, piece: Piece) -> dict[int, dict]:
+def locate(document: pymupdf.Document, piece: Piece,
+           layout: dict | None = None) -> dict[int, dict]:
     """``{page: {"width", "height", "rects"}}`` for the pages holding the clause.
 
     The words are compared with the PDF's own, so a clause is found wherever it
     is printed; nothing is shown for wording that cannot be matched.
     """
+    layout = layout or {}
     clause = _tokens(piece.text)
     found: dict[int, dict] = {}
     if not clause:
@@ -110,7 +114,7 @@ def locate(document: pymupdf.Document, piece: Piece) -> dict[int, dict]:
         if not rest:
             break
         page = document[number - 1]
-        words, boxes = _page_words(page)
+        words, boxes = _page_words(page, layout.get(number, []))
         minimum = min(MIN_RUN if number == piece.page else MIN_RUN + 1, len(rest))
         runs = _match(rest, words, minimum)
         # Stray phrases are not the clause: one solid run is needed.
@@ -129,7 +133,7 @@ def locate(document: pymupdf.Document, piece: Piece) -> dict[int, dict]:
             break  # all placed, or it ended well above the foot of the page
     if not found:  # short list entries: settle for pairs on the starting page
         page = document[piece.page - 1]
-        words, boxes = _page_words(page)
+        words, boxes = _page_words(page, layout.get(piece.page, []))
         runs = _match(clause, words, min(2, len(clause)))
         if runs:
             chosen = sorted({at for _, start, size in runs for at in range(start, start + size)})

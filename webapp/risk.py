@@ -25,7 +25,7 @@ from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract.review import load_limits
 from src.pipeline import run_pipeline
-from src.risk import report, review
+from src.risk import report, review, tables
 from src.risk.document import pieces_of
 from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
@@ -63,6 +63,18 @@ def _extract(content: bytes):
     return run.docs[0]
 
 
+def _read(content: bytes) -> tuple[list, dict]:
+    """The contract's clauses, and the tables read cell by cell to get them."""
+    doc = _extract(content)
+    with pymupdf.open(stream=content, filetype="pdf") as document:
+        layout = tables.find(document)
+        for number, found in layout.items():
+            if number <= len(doc.page_texts):
+                doc.page_texts[number - 1] = tables.text(
+                    document[number - 1], found, doc.page_texts[number - 1])
+    return pieces_of(doc), layout
+
+
 def plan(payload: dict) -> dict:
     """Read both files and say what each method would cost. Sends nothing."""
     if not isinstance(payload, dict):
@@ -72,12 +84,12 @@ def plan(payload: dict) -> dict:
     except SheetError as exc:
         raise ai.AiError(400, str(exc)) from None
     name, content = _file(payload, "contract", "the contract")
-    pieces = pieces_of(_extract(content))
+    pieces, layout = _read(content)
     if not pieces:
         raise ai.AiError(400, "no text was found in the PDF (a scan needs OCR first)")
     plan_id = secrets.token_urlsafe(12)
     with _lock:
-        _plans[plan_id] = (sheet, pieces, content)
+        _plans[plan_id] = (sheet, pieces, content, layout)
         while len(_plans) > MAX_PLANS:
             _plans.popitem(last=False)
     limit = load_limits().tokens_per_minute
@@ -108,7 +120,7 @@ def analyse(payload: dict) -> dict:
     providers = ai.configured_providers()
     if not providers:
         raise ai.AiError(400, "no API key found: add GROQ_API_KEY to the .env file")
-    sheet, pieces, _ = held
+    sheet, pieces, _, _ = held
 
     def work(runner: Runner, job: ai.Job) -> dict:
         cache = Cache(ai.load_settings().output_dir / "cache" / "risk.json")
@@ -135,7 +147,7 @@ def _page_sizes(content: bytes) -> list[list[float]]:
 
 def page_image(plan_id: str, number: int, width: int) -> bytes:
     """One page of the contract as a PNG, ``width`` pixels across."""
-    _, _, content = _held(plan_id)
+    content = _held(plan_id)[2]
     width = max(300, min(width, 2000))
     with pymupdf.open(stream=content, filetype="pdf") as document:
         if not 1 <= number <= document.page_count:
@@ -147,9 +159,9 @@ def page_image(plan_id: str, number: int, width: int) -> bytes:
 
 def marks(plan_id: str, clause_id: str) -> dict:
     """Where a clause is printed: rectangles per page, in the page's own units."""
-    _, pieces, content = _held(plan_id)
+    _, pieces, content, layout = _held(plan_id)
     piece = next((p for p in pieces if p.id == clause_id), None)
     if piece is None:
         raise ai.AiError(404, "there is no such clause")
     with pymupdf.open(stream=content, filetype="pdf") as document:
-        return {"page": piece.page, "pages": {str(n): v for n, v in locate(document, piece).items()}}
+        return {"page": piece.page, "pages": {str(n): v for n, v in locate(document, piece, layout).items()}}

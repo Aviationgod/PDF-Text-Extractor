@@ -39,9 +39,9 @@ You compare a customer's contract with a supplier's standard positions. You are 
 "topics" lists subjects (t), each with the supplier's position. "clauses" is wording from the contract (id, h = heading, x = text).
 
 For a topic, name the ids of the clauses that actually deal with it, even in different words, and give:
-- MATCHES: the contract is the same as the position or better for the supplier.
-- DEVIATES: the contract is worse for the supplier than the position.
-- UNCLEAR: the clauses deal with it but do not settle the comparison, or only refer the topic to another document.
+- MATCHES: every part of the position (each period, limit, option and condition in it) is in the clauses, the same or better for the supplier.
+- DEVIATES: any part of the position is worse for the supplier in the contract.
+- UNCLEAR: the clauses deal with it but do not settle every part, or only refer the topic to another document.
 A clause deals with a topic only if it sets terms between the parties on that subject: sharing a few words with it, or mentioning it in passing, is not enough.
 A clause that removes, denies or reverses what a position gives the supplier does deal with that topic, even if it uses none of the same words: it is DEVIATES, never NOT_FOUND.
 reason: at most 20 words, from the supplier's side: say who bears the duty, cost or risk, and how that differs from the position. Check the direction before answering.
