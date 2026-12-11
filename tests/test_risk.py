@@ -163,20 +163,38 @@ class RiskTests(unittest.TestCase):
         self.assertIn((review.UNCLEAR, "Found only on a second search: check manually. later"),
                       {(f["status"], f["reason"]) for f in result["findings"]})
 
-    def test_a_finding_the_closer_look_rejects_is_left_unclear(self):
-        class Doubting(Fake):
+    def answered(self, first, second):
+        """Run "all" with one status for every topic on each reading."""
+        class Twice(Fake):
+            checked = []
+
             def complete_json(self, system, user, schema):
                 reply = super().complete_json(system, user, schema)
-                if review.PART in system:
-                    first = self.calls[-1]["clauses"][0]["id"]
-                    for entry in reply["results"]:
-                        entry.update(ids=[first], status=review.MATCHES, reason="same")
+                again = review.CHECK in system
+                if again:
+                    self.checked.extend(entry["t"] for entry in reply["results"])
+                named = self.calls[-1]["clauses"][0]["id"]
+                status = second if again else first
+                for entry in reply["results"]:
+                    entry.update(ids=[] if status == review.NOT_FOUND else [named],
+                                 status=status, reason="again" if again else "first")
                 return reply
 
+        provider = Twice()
         result = review.analyse("all", self.sheet.parameters, self.pieces,
-                                Runner([Doubting()]), Cache())
-        self.assertEqual({f["status"] for f in result["findings"]}, {review.UNCLEAR})
-        self.assertTrue(all(f["ids"] for f in result["findings"]))
+                                Runner([provider]), Cache())
+        return {f["status"] for f in result["findings"]}, provider.checked
+
+    def test_a_decided_finding_is_not_judged_again(self):
+        for first in (review.MATCHES, review.DEVIATES):
+            self.assertEqual(self.answered(first, review.NOT_FOUND), ({first}, []))
+
+    def test_the_closer_look_can_only_turn_unclear_into_a_deviation(self):
+        for second, expected in ((review.DEVIATES, review.DEVIATES), (review.MATCHES, review.UNCLEAR),
+                                 (review.NOT_FOUND, review.UNCLEAR)):
+            statuses, checked = self.answered(review.UNCLEAR, second)
+            self.assertEqual(statuses, {expected})
+            self.assertTrue(checked)
 
     def test_each_clause_is_found_on_its_page(self):
         with pymupdf.open(stream=make_sample.contract_bytes(), filetype="pdf") as document:

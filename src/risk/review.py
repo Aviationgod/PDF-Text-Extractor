@@ -3,9 +3,9 @@
 Two ways of choosing what to send, so they can be compared:
 
 ``all``        every clause, once, split over as many requests as needed, then a
-               closer look: each finding is judged again on its own clauses, and
-               the topics found nowhere are tried again on the clauses a word
-               search picks for them.
+               closer look at the topics left open: those found nowhere or left
+               unclear are tried on a few clauses. Findings already decided are
+               not judged again.
 ``shortlist``  only the clauses a word search picked for each topic.
 
 The model answers with clause ids only; wording shown to the user is always
@@ -31,6 +31,7 @@ MATCHES, DEVIATES, UNCLEAR = "MATCHES", "DEVIATES", "UNCLEAR"
 NOT_FOUND, NOT_ANALYSED = "NOT_FOUND", "NOT_ANALYSED"
 ANSWERS = (MATCHES, DEVIATES, UNCLEAR, NOT_FOUND)
 FOUND = (MATCHES, DEVIATES, UNCLEAR)
+DECIDED = (MATCHES, DEVIATES)
 
 SYSTEM = """\
 You compare a customer's contract with a supplier's standard positions. You are checking on behalf of the supplier.
@@ -78,8 +79,8 @@ LOOK_SCHEMA = {
     }}},
 }
 
-CHECK_PER_TOPIC = 3    # clauses tried for a topic nothing was found for
-CHECK_IDS = 4          # most clauses kept from a finding when it is judged again
+CHECK_PER_TOPIC = 3    # clauses a word search adds for an open topic
+CHECK_IDS = 4          # most clauses sent for one open topic
 REPLY_BASE = 700       # reasoning and JSON
 REPLY_PER_TOPIC = 60
 LOOK_CHARS = 90        # of each clause, in the second look
@@ -169,20 +170,22 @@ def pack_shortlist(parameters: list[Parameter], chosen: dict[str, list[Piece]],
 
 def check_requests(parameters: list[Parameter], pieces: list[Piece],
                    found: dict[str, dict] | None = None) -> list[Request]:
-    """Requests that judge findings again, and try topics nothing was found for.
+    """Requests for the topics still open after the whole contract was read.
 
-    Without ``found`` every topic is assumed to need the second try: the most a
-    run could ask for.
+    Without ``found`` every topic is assumed to be open: the most a run could
+    ask for.
     """
     by_id = {p.id: p for p in pieces}
     picks = shortlist(parameters, pieces, CHECK_PER_TOPIC)
     chosen: dict[str, list[Piece]] = {}
     for number in picks:
-        finding = (found or {}).get(number)
-        if finding and finding["status"] in FOUND:
-            chosen[number] = [by_id[i] for i in finding["ids"][:CHECK_IDS] if i in by_id]
-        else:
-            chosen[number] = picks[number]
+        finding = (found or {}).get(number) or {"status": NOT_FOUND, "ids": []}
+        if finding["status"] in DECIDED:
+            continue
+        # What the finding already points at comes first, then the search's picks.
+        held = [by_id[i] for i in finding["ids"] if i in by_id]
+        held += [p for p in picks[number] if p not in held]
+        chosen[number] = held[:CHECK_IDS]
     return pack_shortlist(parameters, {n: c for n, c in chosen.items() if c}, SYSTEM + CHECK + EVERY_TOPIC)
 
 
@@ -353,25 +356,29 @@ def _answers(ask: _Asker, request: Request) -> dict[str, dict]:
 
 def _closer_look(ask: _Asker, parameters, pieces, answers: dict[str, list[dict]],
                  progress, done: int, total: int) -> None:
-    """Judge every finding again on its own clauses, and try the topics nothing
-    was found for on the clauses a word search picks. Where both find something
-    the second reading stands; where only one does, the topic is left unclear."""
+    """Try the open topics again on a few clauses.
+
+    A few clauses can show where the contract falls short, but not that nothing
+    elsewhere does. So an unclear topic may become a deviation, never a match,
+    and a topic found only now stays unclear.
+    """
     first = {n: _merge(a) if a else {"status": NOT_ANALYSED, "ids": [], "reason": ""}
              for n, a in answers.items()}
     for request in check_requests(parameters, pieces, first):
         reply = _answers(ask, request)
         for number, second in reply.items():
             before = first[number]
-            if before["status"] in FOUND:
-                if second["status"] == NOT_FOUND:
-                    second = {"status": UNCLEAR, "ids": before["ids"], "reason":
-                              ("A closer look did not confirm this: check manually. " + before["reason"]).strip()}
-                answers[number] = [second]
+            if before["status"] == UNCLEAR:
+                if second["status"] == DEVIATES:
+                    ids = sorted({*before["ids"], *second["ids"]}, key=int)
+                    answers[number] = [{**second, "ids": ids}]
             elif second["status"] != NOT_FOUND:
                 answers[number] = [{"status": UNCLEAR, "ids": second["ids"], "reason":
                                     ("Found only on a second search: check manually. " + second["reason"]).strip()}]
         done += 1
         progress(done, total)
+    if done < total:
+        progress(total, total)  # fewer topics were open than allowed for
 
 
 def analyse(method: str, parameters: list[Parameter], pieces: list[Piece], runner: Runner,
