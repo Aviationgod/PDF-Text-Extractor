@@ -4,8 +4,9 @@ Two ways of choosing what to send, so they can be compared:
 
 ``all``        every clause, once, split over as many requests as needed, then a
                closer look at the topics left open: those found nowhere or left
-               unclear are tried on a few clauses. Findings already decided are
-               not judged again.
+               unclear are tried on a few clauses. Deviations are not judged
+               again. Each match is checked once more, strictly, and can only
+               become less certain.
 ``shortlist``  only the clauses a word search picked for each topic.
 
 The model answers with clause ids only; wording shown to the user is always
@@ -57,6 +58,11 @@ PART = ("\n\nThese clauses are only part of the contract. NOT_FOUND means only t
 CHECK = ("\n\nThese clauses were picked earlier by a quick search, so some may not belong. "
          "Judge each topic strictly from them: NOT_FOUND unless a clause itself sets terms on it.")
 
+VERIFY = ("\n\nA first reading judged each topic to match the position. Check that strictly, part by part: "
+          "each period, limit, option and condition in the position, and who bears each duty, cost or risk. "
+          "MATCHES only if every part is met by clauses that deal with the topic. DEVIATES if any part is "
+          "worse for the supplier. UNCLEAR if the clauses do not settle every part.")
+
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["results"],
     "properties": {"results": {"type": "array", "items": {
@@ -83,6 +89,8 @@ LOOK_SCHEMA = {
 
 CHECK_PER_TOPIC = 3    # clauses a word search adds for an open topic
 CHECK_IDS = 4          # most clauses sent for one open topic
+VERIFY_IDS = 5         # most clauses sent when a match is checked again
+VERIFY_USUALLY = 5     # matches a run usually has, for its cost estimate
 REPLY_BASE = 700       # reasoning and JSON
 REPLY_PER_TOPIC = 60
 LOOK_CHARS = 90        # of each clause, in the second look
@@ -202,6 +210,31 @@ def check_requests(parameters: list[Parameter], pieces: list[Piece],
     return pack_shortlist(parameters, {n: c for n, c in chosen.items() if c}, SYSTEM + CHECK + EVERY_TOPIC)
 
 
+def verify_requests(parameters: list[Parameter], pieces: list[Piece],
+                    found: dict[str, dict] | None = None) -> list[Request]:
+    """Requests that check each match again, strictly, on the clauses it rests
+    on and the ones a word search adds.
+
+    Without ``found`` a usual number of matches is assumed.
+    """
+    by_id = {p.id: p for p in pieces}
+    picks = shortlist(parameters, pieces, CHECK_PER_TOPIC)
+    chosen: dict[str, list[Piece]] = {}
+    for number in picks:
+        if found is None:
+            if len(chosen) >= VERIFY_USUALLY:
+                break
+            finding = {"ids": []}
+        else:
+            finding = found.get(number)
+            if not finding or finding["status"] != MATCHES:
+                continue
+        held = [by_id[i] for i in finding["ids"][:VERIFY_IDS - 1] if i in by_id]
+        held += [p for p in picks[number] if p not in held]
+        chosen[number] = held[:VERIFY_IDS]
+    return pack_shortlist(parameters, {n: c for n, c in chosen.items() if c}, SYSTEM + VERIFY + EVERY_TOPIC)
+
+
 def requests_for(method: str, parameters: list[Parameter], pieces: list[Piece]) -> list[Request]:
     if method == "all":
         return pack_all(parameters, pieces)
@@ -235,7 +268,7 @@ def estimate(method: str, parameters: list[Parameter], pieces: list[Piece],
     """What a run would cost with nothing saved. Sends nothing."""
     requests = requests_for(method, parameters, pieces)
     if method == "all":
-        requests = requests + check_requests(parameters, pieces)
+        requests = requests + check_requests(parameters, pieces) + verify_requests(parameters, pieces)
     tokens = sum(request.tokens() for request in requests)
     count = len(requests)
     if method == "shortlist":
@@ -396,8 +429,36 @@ def _closer_look(ask: _Asker, parameters, pieces, answers: dict[str, list[dict]]
                                     ("Found only on a second search: check manually. " + second["reason"]).strip()}]
         done += 1
         progress(done, total)
-    if done < total:
-        progress(total, total)  # fewer topics were open than allowed for
+    return done
+
+
+def _unconfirmed(finding: dict, why: str) -> dict:
+    return {"status": UNCLEAR, "ids": finding["ids"],
+            "reason": f"{why}: check manually. {finding['reason']}".strip()}
+
+
+def _verify_matches(ask: _Asker, parameters, pieces, answers: dict[str, list[dict]],
+                    progress, done: int, total: int) -> int:
+    """Check every match again, strictly. A match that is not confirmed becomes
+    a deviation or is left unclear; nothing becomes a match here."""
+    first = {n: _merge(a) if a else {"status": NOT_ANALYSED, "ids": [], "reason": ""}
+             for n, a in answers.items()}
+    for request in verify_requests(parameters, pieces, first):
+        reply = _answers(ask, request)
+        for number in request.topics:
+            before, second = first[number], reply.get(number)
+            if second is None:
+                answers[number] = [_unconfirmed(before, "This match could not be checked a second time")]
+            elif second["status"] == DEVIATES:
+                ids = sorted({*before["ids"], *second["ids"]}, key=int)
+                answers[number] = [{**second, "ids": ids}]
+            elif second["status"] != MATCHES:
+                answers[number] = [_unconfirmed(
+                    {**before, "reason": second["reason"] or before["reason"]},
+                    "A second check did not confirm this match")]
+        done += 1
+        progress(done, total)
+    return done
 
 
 def analyse(method: str, parameters: list[Parameter], pieces: list[Piece], runner: Runner,
@@ -414,11 +475,13 @@ def analyse(method: str, parameters: list[Parameter], pieces: list[Piece], runne
     incomplete: set[str] = set()
     stopped = False
     read_all = False
+    checked = False
     asked: set[str] = set()
     try:
         if method == "all":
             requests = pack_all(parameters, pieces)
-            total = len(requests) + len(check_requests(parameters, pieces))
+            total = (len(requests) + len(check_requests(parameters, pieces))
+                     + len(verify_requests(parameters, pieces)))
         else:
             chosen = shortlist(parameters, pieces)
             incomplete |= _second_look(ask, parameters, pieces, chosen)
@@ -436,13 +499,22 @@ def analyse(method: str, parameters: list[Parameter], pieces: list[Piece], runne
             progress(done, total)
         read_all = True
         if method == "all":
-            _closer_look(ask, parameters, pieces, answers, progress, len(requests), total)
+            done = _closer_look(ask, parameters, pieces, answers, progress, len(requests), total)
+            _verify_matches(ask, parameters, pieces, answers, progress, done, total)
+            checked = True
+            progress(total, total)  # fewer topics were open than allowed for
     except Cancelled:
         stopped = True
         if not read_all:
             incomplete |= {n for n in answers if n not in asked}
             if method == "all":
                 incomplete |= set(answers)  # unread clauses could concern any topic
+    if method == "all" and not checked:
+        # A match that never got its second check is not shown as one.
+        for number, parts in answers.items():
+            finding = _merge(parts)
+            if finding["status"] == MATCHES:
+                answers[number] = [_unconfirmed(finding, "This match was not checked a second time")]
 
     findings = []
     for number in answers:

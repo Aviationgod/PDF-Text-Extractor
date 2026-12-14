@@ -163,14 +163,19 @@ class RiskTests(unittest.TestCase):
         self.assertIn((review.UNCLEAR, "Found only on a second search: check manually. later"),
                       {(f["status"], f["reason"]) for f in result["findings"]})
 
-    def answered(self, first, second):
-        """Run "all" with one status for every topic on each reading."""
+    def answered(self, first, second, fail_checks=False):
+        """Run "all" with one status for every topic on the first reading and one
+        on every later check. Returns the final statuses and the topics checked."""
         class Twice(Fake):
-            checked = []
+            def __init__(self):
+                super().__init__()
+                self.checked = []
 
             def complete_json(self, system, user, schema):
+                again = review.CHECK in system or review.VERIFY in system
+                if again and fail_checks:
+                    raise ProviderError("down", "fatal")
                 reply = super().complete_json(system, user, schema)
-                again = review.CHECK in system
                 if again:
                     self.checked.extend(entry["t"] for entry in reply["results"])
                 named = self.calls[-1]["clauses"][0]["id"]
@@ -185,9 +190,19 @@ class RiskTests(unittest.TestCase):
                                 Runner([provider]), Cache())
         return {f["status"] for f in result["findings"]}, provider.checked
 
-    def test_a_decided_finding_is_not_judged_again(self):
-        for first in (review.MATCHES, review.DEVIATES):
-            self.assertEqual(self.answered(first, review.NOT_FOUND), ({first}, []))
+    def test_a_deviation_is_not_judged_again(self):
+        self.assertEqual(self.answered(review.DEVIATES, review.NOT_FOUND), ({review.DEVIATES}, []))
+
+    def test_a_match_is_checked_again_and_can_only_become_less_certain(self):
+        for second, expected in ((review.MATCHES, review.MATCHES), (review.DEVIATES, review.DEVIATES),
+                                 (review.UNCLEAR, review.UNCLEAR), (review.NOT_FOUND, review.UNCLEAR)):
+            statuses, checked = self.answered(review.MATCHES, second)
+            self.assertEqual(statuses, {expected})
+            self.assertTrue(checked)
+
+    def test_a_match_that_could_not_be_checked_is_left_unclear(self):
+        statuses, _ = self.answered(review.MATCHES, review.MATCHES, fail_checks=True)
+        self.assertEqual(statuses, {review.UNCLEAR})
 
     def test_the_closer_look_can_only_turn_unclear_into_a_deviation(self):
         for second, expected in ((review.DEVIATES, review.DEVIATES), (review.MATCHES, review.UNCLEAR),

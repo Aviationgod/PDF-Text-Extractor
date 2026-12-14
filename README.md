@@ -328,8 +328,9 @@ Two methods can be compared:
 - **All clauses:** the AI reads the whole contract, then looks again at the
   topics left open, using the clauses a word search picks for them. A topic
   found only this second time is marked unclear, and an unclear one can become
-  a deviation but never a match. Matches and deviations from the first reading
-  are not judged again. Costs more.
+  a deviation but never a match. Deviations from the first reading are not
+  judged again. Each match is checked once more, strictly, part by part: a match
+  that is not confirmed becomes a deviation or is marked unclear. Costs more.
 
 The contract is shown beside the results. Select a clause to open its page with
 the wording highlighted.
