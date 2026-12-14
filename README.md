@@ -334,7 +334,8 @@ Two methods can be compared:
 The contract is shown beside the results. Select a clause to open its page with
 the wording highlighted.
 
-Contract wording and your positions are sent to the AI service.
+Contract wording, your positions and their "risk if deviated" notes are sent to the
+AI service.
 
 To test with invented data:
 

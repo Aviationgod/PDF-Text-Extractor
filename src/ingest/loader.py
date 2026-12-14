@@ -64,15 +64,16 @@ def doc_id_for(path: str | Path, root: str | Path | None = None) -> str:
     return slug
 
 
-def _line_styles(page) -> list[LineStyle]:
+def _line_styles(page, clip=None) -> list[LineStyle]:
     """Each visual line of a page with its font size and how much is bold.
 
     Pieces that sit side by side (a clause number set apart from its title)
     count as one line, the way ``get_text("text", sort=True)`` reads them.
+    ``clip`` limits this to one area of the page.
     """
     spans = [
         span
-        for block in page.get_text("dict")["blocks"]
+        for block in page.get_text("dict", clip=clip)["blocks"]
         for line in block.get("lines", [])
         for span in line["spans"]
         if span["text"].strip()

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from string import ascii_lowercase
 
 from src.classify.runner import Cancelled, Runner
 from src.classify.service import Cache
@@ -36,7 +37,8 @@ DECIDED = (MATCHES, DEVIATES)
 SYSTEM = """\
 You compare a customer's contract with a supplier's standard positions. You are checking on behalf of the supplier.
 
-"topics" lists subjects (t), each with the supplier's position. "clauses" is wording from the contract (id, h = heading, x = text).
+"topics" lists subjects (t), each with the supplier's position and, where given, "risk": what the supplier fears if a contract departs from it. Compare the contract with the position; use the risk to understand what the position is about.
+"clauses" is wording from the contract (id, h = heading, x = text). An id is a label of letters, not the clause's number: return ids exactly as given.
 
 For a topic, name the ids of the clauses that actually deal with it, even in different words, and give:
 - MATCHES: every part of the position (each period, limit, option and condition in it) is in the clauses, the same or better for the supplier.
@@ -103,12 +105,23 @@ def _dump(value) -> str:
 
 
 def _topic(number: str, parameter: Parameter) -> dict:
-    return {"t": number, "name": parameter.category, "position": parameter.position}
+    risk = {"risk": parameter.risk} if parameter.risk else {}
+    return {"t": number, "name": parameter.category, "position": parameter.position, **risk}
+
+
+def _label(number: str) -> str:
+    """The id a clause is sent under. Letters only, so it cannot be mistaken for
+    the clause's own number."""
+    value, letters = int(number), ""
+    for _ in range(2 if value < 26 ** 2 else 3):
+        value, digit = divmod(value, 26)
+        letters = ascii_lowercase[digit] + letters
+    return letters
 
 
 def _clause(piece: Piece) -> dict:
     heading = f"{piece.number} {piece.heading}".strip()
-    return {"id": "c" + piece.id, **({"h": heading} if heading else {}), "x": piece.text}
+    return {"id": _label(piece.id), **({"h": heading} if heading else {}), "x": piece.text}
 
 
 class Request:
@@ -207,7 +220,7 @@ def _look_requests(parameters: list[Parameter], pieces: list[Piece],
     groups: list[list[dict]] = []
     size = 0.0
     for piece in pieces:
-        entry = {"id": "c" + piece.id, "x": f"{piece.heading} | {piece.text}"[:LOOK_CHARS]}
+        entry = {"id": _label(piece.id), "x": f"{piece.heading} | {piece.text}"[:LOOK_CHARS]}
         cost = _tokens(_dump(entry) + ",")
         if not groups or size + cost > room:
             groups.append([])
@@ -238,8 +251,14 @@ def estimate(method: str, parameters: list[Parameter], pieces: list[Piece],
 
 
 def _plain(value) -> str:
-    text = str(value)
-    return text[1:] if text.startswith("c") else ""
+    """The clause an id in a reply stands for, or nothing if it is not one."""
+    text = str(value).strip().lower()
+    if not 2 <= len(text) <= 3 or any(ch not in ascii_lowercase for ch in text):
+        return ""
+    number = 0
+    for ch in text:
+        number = number * 26 + ascii_lowercase.index(ch)
+    return str(number) if _label(str(number)) == text else ""
 
 
 def _valid(reply: dict, topics: dict, ids: set[str]) -> dict[str, dict] | None:

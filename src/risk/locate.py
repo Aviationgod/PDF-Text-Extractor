@@ -8,7 +8,7 @@ from collections import Counter
 
 import pymupdf
 
-from src.risk import tables
+from src.risk import layout as page_layout
 from src.risk.document import Piece
 
 MIN_RUN = 3        # words that must agree in a row to count as the same wording
@@ -28,11 +28,11 @@ def _tokens(text: str) -> list[str]:
     return [t for t in map(_norm, text.split()) if t]
 
 
-def _page_words(page, found: list) -> tuple[list[str], list[tuple]]:
+def _page_words(page, parts: list) -> tuple[list[str], list[tuple]]:
     """The page's words, normalised, beside their positions, in the order the
     clauses were read in."""
     kept, boxes = [], []
-    for word in tables.words(page, found):
+    for word in page_layout.words(page, parts):
         token = _norm(word[4])
         if token:
             kept.append(token)

@@ -25,7 +25,8 @@ from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract.review import load_limits
 from src.pipeline import run_pipeline
-from src.risk import report, review, tables
+from src.risk import layout as page_layout
+from src.risk import report, review
 from src.risk.document import pieces_of
 from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
@@ -64,14 +65,17 @@ def _extract(content: bytes):
 
 
 def _read(content: bytes) -> tuple[list, dict]:
-    """The contract's clauses, and the tables read cell by cell to get them."""
+    """The contract's clauses, and the page layouts they were read with."""
     doc = _extract(content)
     with pymupdf.open(stream=content, filetype="pdf") as document:
-        layout = tables.find(document)
-        for number, found in layout.items():
-            if number <= len(doc.page_texts):
-                doc.page_texts[number - 1] = tables.text(
-                    document[number - 1], found, doc.page_texts[number - 1])
+        layout = page_layout.find(document)
+        for number, parts in layout.items():
+            if number > len(doc.page_texts):
+                continue
+            page = document[number - 1]
+            doc.page_texts[number - 1] = page_layout.text(page, parts, doc.page_texts[number - 1])
+            if number <= len(doc.line_styles):
+                doc.line_styles[number - 1] = page_layout.styles(page, parts)
     return pieces_of(doc), layout
 
 

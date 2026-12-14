@@ -20,7 +20,7 @@ from src.classify.providers import ProviderError
 from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract.clauses import RULE_TOC, build_clauses
-from src.risk import report, review
+from src.risk import layout, report, review
 from src.risk.document import Piece, _cut
 from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
@@ -103,7 +103,7 @@ class RiskTests(unittest.TestCase):
         requests = review._look_requests(self.sheet.parameters, long, ["0", "1"])
         self.assertGreater(len(requests), 1)
         listed = [h["id"] for user, _ in requests for h in json.loads(user)["headings"]]
-        self.assertEqual(listed, ["c" + p.id for p in long])
+        self.assertEqual(listed, [review._label(p.id) for p in long])
 
     def test_failed_requests_are_not_reported_as_not_found(self):
         result = review.analyse("all", self.sheet.parameters, self.pieces,
@@ -195,6 +195,65 @@ class RiskTests(unittest.TestCase):
             statuses, checked = self.answered(review.UNCLEAR, second)
             self.assertEqual(statuses, {expected})
             self.assertTrue(checked)
+
+    def page_of(self, draw):
+        """The layout and text of a one-page PDF drawn by ``draw``."""
+        with pymupdf.open() as blank:
+            draw(blank.new_page())
+            content = blank.tobytes()
+        with pymupdf.open(stream=content, filetype="pdf") as document:
+            found = layout.find(document)
+            page = document[0]
+            plain = page.get_text("text", sort=True)
+            parts = found.get(1)
+            return parts, layout.text(page, parts, plain) if parts else plain
+
+    def test_two_columns_are_read_one_after_the_other(self):
+        def draw(page):
+            page.insert_text((72, 60), "A heading that runs right across the top of this whole page", fontsize=14)
+            for n in range(20):
+                page.insert_text((50, 100 + n * 14), f"left line {n} of the first column of text", fontsize=10)
+                page.insert_text((320, 100 + n * 14), f"right line {n} of the second column here", fontsize=10)
+
+        parts, text = self.page_of(draw)
+        self.assertIsNotNone(parts)
+        self.assertLess(text.index("across the top"), text.index("left line 0"))
+        self.assertLess(text.index("left line 19"), text.index("right line 0"))
+
+    def test_short_values_side_by_side_are_not_taken_for_columns(self):
+        def draw(page):
+            for n in range(20):
+                page.insert_text((50, 100 + n * 14), f"Item {n}", fontsize=10)
+                page.insert_text((320, 100 + n * 14), f"{n * 5} mm", fontsize=10)
+
+        self.assertIsNone(self.page_of(draw)[0])
+
+    def test_wrapped_table_cells_are_read_one_by_one(self):
+        cells = [[(50, 80, 250, 120), (250, 80, 450, 120)], [(50, 120, 250, 160), (250, 120, 450, 160)]]
+        table = layout.Table((50, 80, 450, 160), cells)
+        with pymupdf.open() as document:
+            page = document.new_page()
+            for x, y, words in ((55, 95, "first cell opens"), (255, 95, "second cell opens"),
+                                (55, 135, "third cell opens"), (255, 135, "fourth cell opens")):
+                page.insert_text((x, y), words, fontsize=10)
+                page.insert_text((x, y + 14), "and then closes", fontsize=10)
+            self.assertTrue(layout._jumbles(table, page.get_text("words", sort=True)))
+            text = layout.text(page, [table], page.get_text("text", sort=True))
+        self.assertIn("first cell opens and then closes | second cell opens and then closes", text)
+
+    def test_clause_ids_cannot_be_read_as_clause_numbers(self):
+        for number in (1, 6, 27, 675, 676, 2000):
+            label = review._label(str(number))
+            self.assertTrue(label.isalpha())
+            self.assertEqual(review._plain(label), str(number))
+        for other in ("6", "c6", "z", "aaa", "6.1"):
+            self.assertEqual(review._plain(other), "")
+
+    def test_the_risk_note_is_sent_with_its_position(self):
+        sent = json.loads(review.requests_for("all", self.sheet.parameters, self.pieces)[0].user)
+        for topic, parameter in zip(sent["topics"], self.sheet.parameters):
+            self.assertEqual(topic.get("risk", ""), parameter.risk)
+        self.assertTrue(any("risk" in topic for topic in sent["topics"]))
 
     def test_each_clause_is_found_on_its_page(self):
         with pymupdf.open(stream=make_sample.contract_bytes(), filetype="pdf") as document:
