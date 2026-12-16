@@ -127,7 +127,7 @@ def _prepare(payload: dict) -> tuple[list[Occurrence], str, list]:
         raise AiError(400, "type a short line about your topic")
     providers = configured_providers()
     if not providers:
-        raise AiError(400, "no API key found: add GEMINI_API_KEY or GROQ_API_KEY to the .env file")
+        raise AiError(400, "no API key found: add GROQ_API_KEY to the .env file")
     return occurrences, topic, providers
 
 

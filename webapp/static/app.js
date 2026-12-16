@@ -29,7 +29,10 @@ function showTheme() {
 }
 $("theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
+  const root = document.documentElement;
+  root.classList.add("theme-fade");
+  setTimeout(function () { root.classList.remove("theme-fade"); }, 160);
+  root.dataset.theme = next;
   try { localStorage.setItem("theme", next); } catch (error) { /* private window */ }
   showTheme();
 });

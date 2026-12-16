@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -23,11 +24,13 @@ import pymupdf
 
 from src.classify import providers as provider_module
 from src.classify.meanings import suggest
-from src.classify.providers import Gemini, Groq, ProviderError, TokenBudget
+from src.classify.providers import Groq, ProviderError, TokenBudget
 from src.classify.runner import Runner
 from src.classify.service import NOT_CLASSIFIED, Cache, Objective, Occurrence, classify
 from src.match.scoring import passage_window
 from webapp import ai, server
+
+os.environ["USAGE_LOG"] = "off"  # tests keep no usage record
 
 
 class Fake:
@@ -140,13 +143,6 @@ class ClassifyTests(unittest.TestCase):
 
 
 class ProviderReplyTests(unittest.TestCase):
-    def test_gemini_reply(self):
-        reply = {"status": "completed", "steps": [
-            {"type": "thought"},
-            {"type": "model_output", "content": [{"type": "text", "text": '{"results": []}'}]}]}
-        with mock.patch.object(provider_module, "_post", return_value=reply):
-            self.assertEqual(Gemini("k", "m").complete_json("s", "u", {}), {"results": []})
-
     def test_groq_reply(self):
         reply = {"choices": [{"finish_reason": "stop", "message": {"content": '{"a": 1}'}}]}
         with mock.patch.object(provider_module, "_post", return_value=reply):

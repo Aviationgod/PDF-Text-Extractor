@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -25,6 +26,8 @@ from src.contract.clauses import RULE_HEADING, RULE_TOC, build_clauses
 from src.ingest.loader import load_pdf
 from src.models import Match
 from webapp import ai, server
+
+os.environ["USAGE_LOG"] = "off"  # tests keep no usage record
 
 PAGES = [
     "Contents\n1. Definitions ........ 2\n2. Termination ........ 3",

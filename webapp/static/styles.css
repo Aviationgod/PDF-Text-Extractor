@@ -78,6 +78,31 @@ p { margin: 0; }
 }
 .theme-dot { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(90deg, var(--text) 50%, transparent 50%); border: 1.5px solid var(--text); }
 
+.brand-group { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.home {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; color: var(--text);
+  text-decoration: none; background: var(--button); border: 1px solid var(--line); border-radius: 99px; padding: 6px 12px 6px 9px;
+  transition: transform .12s;
+}
+.home svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.home:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.home:active { transform: scale(.96); }
+
+/* --- home: the two choices ------------------------------------------ */
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; padding-top: 8px; }
+.choice {
+  display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; text-decoration: none;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 28px;
+  padding: 40px 28px; box-shadow: var(--shadow); transition: transform .18s, border-color .18s;
+}
+.choice:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.choice:active { transform: scale(.98); }
+.choice-title {
+  font-size: 18px; font-weight: 600; letter-spacing: -.01em; padding: 14px 32px; border-radius: 99px;
+  color: #1d1d1f; background: #ffffff; border: 1px solid #e1e1e6; box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 6px 16px -6px rgba(0, 0, 0, .2);
+}
+.choice-text { color: var(--muted); font-size: 15px; line-height: 1.5; text-wrap: balance; }
+
 /* --- screens ------------------------------------------------------- */
 main { max-width: 1040px; margin: 0 auto; padding: 0 24px 96px; }
 .screen { max-width: 640px; margin: 0 auto; animation: rise .42s cubic-bezier(.2, .7, .2, 1) both; }
@@ -334,4 +359,36 @@ body.split .screen.wide { max-width: none; margin: 0; }
 @media (max-width: 1000px) {
   body.split main { display: block; }
   .viewer { position: relative; top: 0; height: 80vh; }
+}
+.pages { margin-top: 14px; max-width: 320px; display: grid; gap: 4px; }
+.pages label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.pages .fine { text-align: left; margin: 0; min-height: 1.2em; }
+
+/* --- file slots: two rounded boxes, one above the other ----------------- */
+.slots { display: grid; gap: 14px; }
+.slot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 20px; padding: 18px 22px;
+}
+.slot-label { font-size: 15px; font-weight: 550; color: var(--text); }
+.pick { position: relative; display: inline-flex; max-width: 100%; }
+.pick-main { display: inline-flex; align-items: center; gap: 8px; max-width: 320px; padding: 9px 20px; }
+.pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-icon svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pick.has-file .pick-main { padding-right: 40px; }
+.pick-clear {
+  position: absolute; right: 6px; top: 50%; width: 24px; height: 24px; margin-top: -12px; border: 0; border-radius: 50%;
+  font-size: 17px; line-height: 1; color: var(--muted); background: var(--sunken); cursor: pointer;
+  opacity: 0; transition: opacity .15s, color .15s;
+}
+.pick:hover .pick-clear, .pick-clear:focus-visible { opacity: 1; }
+.pick-clear:hover { color: var(--bad); }
+.pick.locked { pointer-events: none; opacity: .5; }
+
+/* --- light/dark switch: a short fade instead of a snap. To revert, delete this block. */
+@media (prefers-reduced-motion: no-preference) {
+  .theme-fade, .theme-fade *, .theme-fade *::before, .theme-fade *::after {
+    transition: background-color .1s linear, color .1s linear, border-color .1s linear,
+      box-shadow .1s linear, fill .1s linear, stroke .1s linear !important;
+  }
 }

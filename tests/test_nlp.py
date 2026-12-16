@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import threading
 import unittest
@@ -18,6 +19,8 @@ from src.contract import review
 from src.contract.clauses import Clause, Hit
 from src.nlp import rules
 from webapp import server
+
+os.environ["USAGE_LOG"] = "off"  # tests keep no usage record
 
 
 def judge(text, word="pump"):

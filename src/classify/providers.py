@@ -13,12 +13,12 @@ import time
 import urllib.error
 import urllib.request
 
+from src import usage
 from src.classify.env import load_env
 
 TIMEOUT = 120
 USER_AGENT = "pdf-text-extractor/1.0"
 
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 
 
@@ -119,44 +119,6 @@ def _parse(text: str) -> dict:
     return data
 
 
-class Gemini:
-    name = "gemini"
-    max_batch = 25
-    min_interval = 4.0  # seconds between calls, to stay under per-minute limits
-
-    def __init__(self, key: str, model: str) -> None:
-        self.key = key
-        self.model = model
-
-    def complete_json(self, system: str, user: str, schema: dict) -> dict:
-        reply = _post(
-            "https://generativelanguage.googleapis.com/v1beta/interactions",
-            {"x-goog-api-key": self.key, "Api-Revision": "2026-05-20"},
-            {
-                "model": self.model,
-                "system_instruction": system,
-                "input": user,
-                "store": False,
-                "response_format": {
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": schema,
-                },
-            },
-        )
-        status = reply.get("status")
-        if status != "completed":
-            raise ProviderError(f"the model did not finish (status: {status})")
-        text = "".join(
-            part.get("text", "")
-            for step in reply.get("steps") or []
-            if step.get("type") == "model_output"
-            for part in step.get("content") or []
-            if part.get("type") == "text"
-        )
-        return _parse(text)
-
-
 class Groq:
     name = "groq"
     max_batch = 10  # the free plan allows few tokens per minute
@@ -165,6 +127,7 @@ class Groq:
     reply_allowance = 1500    # tokens the answer and reasoning may use
     reasoning_effort = ""     # "low" spends fewer tokens; "" is the default
     temperature = None
+    spent = 0                 # tokens used since the program started
 
     def __init__(self, key: str, model: str) -> None:
         self.key = key
@@ -179,6 +142,14 @@ class Groq:
         return self.budget.delay(self._estimate(system, user, schema))
 
     def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        try:
+            return self._complete(system, user, schema)
+        except ProviderError as exc:
+            if not getattr(exc, "recorded", False):
+                usage.record(self.name, self.model, f"failed:{exc.kind}", self.reasoning_effort)
+            raise
+
+    def _complete(self, system: str, user: str, schema: dict) -> dict:
         self.budget.spend(self._estimate(system, user, schema))
         effort = {}
         if self.reasoning_effort and self.model.startswith("openai/gpt-oss"):
@@ -190,6 +161,15 @@ class Groq:
                 raise
             self.reasoning_effort = ""  # not accepted: carry on without it
             reply = self._send(system, user, schema, {})
+        counts = reply.get("usage") or {}
+        spent = counts.get("total_tokens")
+        thought = (counts.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+        if isinstance(spent, int):
+            Groq.spent += spent
+            print(f"  groq: {spent} tokens ({thought} thinking), {Groq.spent} this run", flush=True)
+        usage.record(self.name, self.model, "ok", self.reasoning_effort,
+                     input=counts.get("prompt_tokens"), output=counts.get("completion_tokens"),
+                     thinking=thought, total=spent)
         try:
             choice = reply["choices"][0]
             text = choice["message"]["content"]
@@ -224,9 +204,6 @@ def configured_providers() -> list:
     """The providers that have a key, main one first."""
     load_env()
     found = []
-    if os.environ.get("GEMINI_API_KEY"):
-        model = os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
-        found.append(Gemini(os.environ["GEMINI_API_KEY"], model))
     if os.environ.get("GROQ_API_KEY"):
         model = os.environ.get("GROQ_MODEL") or DEFAULT_GROQ_MODEL
         found.append(Groq(os.environ["GROQ_API_KEY"], model))

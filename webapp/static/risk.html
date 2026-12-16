@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Risk Analysis</title>
+<title>Risk Analysis Agent</title>
 <script>
   (function () {
     var saved = null;
@@ -18,8 +18,8 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <span class="brand">Risk Analysis</span>
-    <a class="link" href="/">Keyword extraction</a>
+    <span class="brand-group"><a class="home" href="/" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7M6 10v9h12v-9"/></svg><span>Home</span></a><span class="brand">Risk Analysis Agent</span></span>
+    <span></span>
     <button type="button" class="theme" id="theme" aria-label="Switch between light and dark">
       <span class="theme-dot" aria-hidden="true"></span><span id="themeName"></span>
     </button>
@@ -34,9 +34,23 @@
     </div>
 
     <section class="hero">
-      <div class="settings">
-        <label>Parameter sheet (.xlsx)<input type="file" id="sheet" accept=".xlsx" /></label>
-        <label>Customer contract (.pdf)<input type="file" id="contract" accept=".pdf" /></label>
+      <div class="slots">
+        <div class="slot">
+          <span class="slot-label">Parameter sheet (.xlsx)</span>
+          <div class="pick" data-for="sheet">
+            <button type="button" class="btn pick-main"><span class="pick-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></span><span class="pick-name">Choose file</span></button>
+            <button type="button" class="pick-clear" aria-label="Remove file" hidden>&times;</button>
+          </div>
+          <input type="file" id="sheet" accept=".xlsx" hidden />
+        </div>
+        <div class="slot">
+          <span class="slot-label">Customer contract (.pdf)</span>
+          <div class="pick" data-for="contract">
+            <button type="button" class="btn pick-main"><span class="pick-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></span><span class="pick-name">Choose file</span></button>
+            <button type="button" class="pick-clear" aria-label="Remove file" hidden>&times;</button>
+          </div>
+          <input type="file" id="contract" accept=".pdf" hidden />
+        </div>
       </div>
       <p class="status" id="status" role="status"></p>
       <progress id="bar" max="1" value="0" hidden></progress>
@@ -51,6 +65,12 @@
           </div>
           <h2 id="estimate" style="margin-top:14px"></h2>
           <p class="muted" id="estimateSub"></p>
+          <div class="pages">
+            <label>Pages to analyse (optional)
+              <input type="text" id="pages" placeholder="all pages, or for example 15-36, 40" autocomplete="off" />
+            </label>
+            <p class="fine" id="pagesNote"></p>
+          </div>
         </div>
         <div class="hero-actions">
           <button type="button" class="btn primary large" id="start">Start analysis</button>

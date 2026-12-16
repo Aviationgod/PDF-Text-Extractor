@@ -26,6 +26,7 @@ from src.classify.service import Cache
 from src.contract.review import load_limits
 from src.pipeline import run_pipeline
 from src.risk import layout as page_layout
+from src.risk import pages as page_range
 from src.risk import report, review
 from src.risk.document import pieces_of
 from src.risk.locate import locate
@@ -110,6 +111,36 @@ def plan(payload: dict) -> dict:
     }
 
 
+def _chosen(held: tuple, text) -> tuple[list, str]:
+    """The clauses on the pages asked for, and those pages written out. Every
+    clause when no pages were named."""
+    _, pieces, content, _ = held
+    try:
+        with pymupdf.open(stream=content, filetype="pdf") as document:
+            count = document.page_count
+        named = page_range.parse(text if isinstance(text, str) else "", count)
+    except page_range.PageError as exc:
+        raise ai.AiError(400, str(exc)) from None
+    if named is None:
+        return pieces, ""
+    wanted = set(named)
+    chosen = [p for p in pieces if p.page in wanted]
+    if not chosen:
+        raise ai.AiError(400, "no clauses were found on those pages")
+    return chosen, page_range.describe(named)
+
+
+def estimate(payload: dict) -> dict:
+    """What a run would cost on the pages asked for. Sends nothing."""
+    if not isinstance(payload, dict):
+        raise ai.AiError(400, "expected a JSON object")
+    held = _held(payload.get("plan_id"))
+    chosen, label = _chosen(held, payload.get("pages"))
+    limit = load_limits().tokens_per_minute
+    return {"clauses": len(chosen), "pages": label,
+            "estimates": {m: review.estimate(m, held[0].parameters, chosen, limit) for m in review.METHODS}}
+
+
 def analyse(payload: dict) -> dict:
     """Start one method on a planned contract."""
     if not isinstance(payload, dict):
@@ -124,13 +155,14 @@ def analyse(payload: dict) -> dict:
     providers = ai.configured_providers()
     if not providers:
         raise ai.AiError(400, "no API key found: add GROQ_API_KEY to the .env file")
-    sheet, pieces, _, _ = held
+    sheet = held[0]
+    pieces, label = _chosen(held, payload.get("pages"))
 
     def work(runner: Runner, job: ai.Job) -> dict:
         cache = Cache(ai.load_settings().output_dir / "cache" / "risk.json")
         result = review.analyse(method, sheet.parameters, pieces, runner, cache, job.progress)
         rows = report.rows(sheet, pieces, result.pop("findings"))
-        return {**result, "method": method, "rows": rows, "table": report.table(sheet, rows)}
+        return {**result, "method": method, "pages": label, "rows": rows, "table": report.table(sheet, rows)}
 
     return ai._start(providers, work)
 

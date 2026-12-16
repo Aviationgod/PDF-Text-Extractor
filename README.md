@@ -128,8 +128,7 @@ quota twice.
 After extracting, the web UI can judge **each hit** against your topic as
 directly relevant, indirectly relevant, uncertain or irrelevant.
 
-1. Copy `.env.example` to `.env` and add a free API key: `GEMINI_API_KEY`
-   (main) and/or `GROQ_API_KEY` (backup). `.env` is ignored by Git.
+1. Copy `.env.example` to `.env` and add a free API key: `GROQ_API_KEY`. `.env` is ignored by Git.
 2. Type your topic in one short line.
 3. Optionally press **Suggest meanings** and tick the uses you want.
 4. Press **Filter hits**.
@@ -332,8 +331,17 @@ Two methods can be compared:
   judged again. Each match is checked once more, strictly, part by part: a match
   that is not confirmed becomes a deviation or is marked unclear. Costs more.
 
+**Pages to analyse** (optional) limits the analysis to some pages, for example
+`1-3, 15-36, 40`, which leaves out annexes and forms and lowers the cost. The
+estimate updates, and the result and the file name say which pages were read.
+
 The contract is shown beside the results. Select a clause to open its page with
 the wording highlighted.
+
+Every call to an AI service is recorded in `output/usage/usage.jsonl` (time, provider,
+model, thinking level, outcome and token counts, never any text). Run
+`python -m src.usage` for totals per day: requests sent, ok, failed, answers reused
+from the saved ones, calls stopped by a limit, and tokens.
 
 Contract wording, your positions and their "risk if deviated" notes are sent to the
 AI service.

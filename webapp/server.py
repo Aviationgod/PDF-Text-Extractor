@@ -193,9 +193,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- routes ------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 (http.server's naming)
-        if self.path in ("/", "/index.html"):
+        if self.path in ("/", "/index.html", "/contract"):
             try:
-                page = (STATIC / "index.html").read_bytes()
+                home = self.path != "/contract"
+                page = (STATIC / ("home.html" if home else "index.html")).read_bytes()
             except OSError as exc:
                 self._send(
                     500,
@@ -252,6 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/hybrid/plan": hybrid.contract_plan,
             "/api/hybrid/analyse": hybrid.contract_analyse,
             "/api/risk/plan": risk.plan,
+            "/api/risk/estimate": risk.estimate,
             "/api/risk/analyse": risk.analyse,
         }
         route = routes.get(self.path)

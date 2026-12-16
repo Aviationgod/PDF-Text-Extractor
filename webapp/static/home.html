@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Contract &amp; Risk Agents</title>
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("theme"); } catch (e) {}
+    var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = saved || (dark ? "dark" : "light");
+  })();
+</script>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <span class="brand-group"><a class="home" href="/" aria-label="Home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7M6 10v9h12v-9"/></svg><span>Home</span></a></span>
+    <span></span>
+    <button type="button" class="theme" id="theme" aria-label="Switch between light and dark">
+      <span class="theme-dot" aria-hidden="true"></span><span id="themeName"></span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <section class="screen wide">
+    <div class="intro">
+      <h1>What would you like to do?</h1>
+      <p>Choose an agent to get started.</p>
+    </div>
+    <div class="choices">
+      <a class="choice" href="/contract">
+        <span class="choice-title">Contract Agent</span>
+        <span class="choice-text">Search contracts for keywords and read how each one is used in context.</span>
+      </a>
+      <a class="choice" href="/risk">
+        <span class="choice-title">Risk Analysis Agent</span>
+        <span class="choice-text">Check a customer's contract against your risk parameters and see where it falls short.</span>
+      </a>
+    </div>
+  </section>
+</main>
+
+<script>
+  (function () {
+    var name = document.getElementById("themeName");
+    function show() { name.textContent = document.documentElement.dataset.theme === "dark" ? "Dark" : "Light"; }
+    show();
+    document.getElementById("theme").addEventListener("click", function () {
+      var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      var root = document.documentElement;
+      root.classList.add("theme-fade");
+      setTimeout(function () { root.classList.remove("theme-fade"); }, 160);
+      root.dataset.theme = next;
+      try { localStorage.setItem("theme", next); } catch (e) {}
+      show();
+    });
+  })();
+</script>
+</body>
+</html>

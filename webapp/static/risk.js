@@ -25,7 +25,10 @@ function showTheme() {
 }
 $("theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = next;
+  const root = document.documentElement;
+  root.classList.add("theme-fade");
+  setTimeout(function () { root.classList.remove("theme-fade"); }, 160);
+  root.dataset.theme = next;
   try { localStorage.setItem("theme", next); } catch (error) { /* private window */ }
   showTheme();
 });
@@ -56,15 +59,50 @@ function read(file) {
 
 const method = () => document.querySelector('input[name="method"]:checked').value;
 
+const pagesOf = () => $("pages").value.trim();
+
 function showEstimate() {
   if (!plan) return;
   const cost = plan.estimates[method()];
   const minutes = Math.max(1, Math.round(cost.seconds / 60));
   const most = method() === "all" ? "Up to " : "";  // the second reading depends on what the first finds
   $("estimate").textContent = most + cost.requests + " requests, about " + cost.tokens.toLocaleString("en-US") + " tokens";
-  $("estimateSub").textContent = plan.topics + " topics, " + plan.clauses + " clauses in " +
-    plan.contract + ". About " + minutes + " min on the free plan.";
+  const where = plan.range ? " on pages " + plan.range + " of " + plan.pages : "";
+  $("estimateSub").textContent = plan.topics + " topics, " + (plan.range ? plan.shown : plan.clauses) + " clauses" +
+    where + " in " + plan.contract + ". About " + minutes + " min on the free plan.";
 }
+
+// A change of pages gives a new estimate; results for other pages no longer apply.
+let asking = 0;
+async function setPages() {
+  if (!plan) return;
+  const mine = ++asking;
+  const text = pagesOf();
+  Object.keys(results).forEach((key) => delete results[key]);
+  view = null;
+  render();
+  try {
+    const found = await call("/api/risk/estimate", { plan_id: plan.plan_id, pages: text });
+    if (mine !== asking) return;
+    plan.estimates = found.estimates;
+    plan.shown = found.clauses;
+    plan.range = found.pages;
+    $("pagesNote").textContent = found.pages ? "Only clauses starting on these pages are read. The whole PDF stays visible." : "";
+    $("pagesNote").classList.remove("error");
+    $("start").disabled = false;
+    showEstimate();
+  } catch (error) {
+    if (mine !== asking) return;
+    $("pagesNote").textContent = error.message;
+    $("pagesNote").classList.add("error");
+    $("start").disabled = true;
+  }
+}
+let typing = null;
+$("pages").addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(setPages, 400);
+});
 
 async function prepare() {
   const sheet = $("sheet").files[0];
@@ -73,6 +111,9 @@ async function prepare() {
   view = null;
   Object.keys(results).forEach((key) => delete results[key]);
   $("choice").hidden = true;
+  $("pages").value = "";
+  $("pagesNote").textContent = "";
+  $("start").disabled = false;
   closeViewer();
   render();
   if (!sheet || !contract) return;
@@ -91,6 +132,39 @@ async function prepare() {
 
 $("sheet").addEventListener("change", prepare);
 $("contract").addEventListener("change", prepare);
+
+// Each slot shows a Choose file button; once a file is chosen it shows the
+// name, a click saves a copy, and the cross (on hover) removes the file.
+document.querySelectorAll(".pick").forEach((pick) => {
+  const input = $(pick.dataset.for);
+  const main = pick.querySelector(".pick-main");
+  const clear = pick.querySelector(".pick-clear");
+  const label = pick.querySelector(".pick-name");
+  const refresh = () => {
+    const file = input.files[0];
+    label.textContent = file ? file.name : "Choose file";
+    pick.classList.toggle("has-file", !!file);
+    pick.classList.toggle("locked", input.disabled);
+    clear.hidden = !file;
+  };
+  main.addEventListener("click", () => {
+    const file = input.files[0];
+    if (!file) { input.click(); return; }
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(file);
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  clear.addEventListener("click", () => {
+    input.value = "";
+    input.dispatchEvent(new Event("change"));
+  });
+  input.addEventListener("change", refresh);
+  new MutationObserver(refresh).observe(input, { attributes: true, attributeFilter: ["disabled"] });
+  refresh();
+});
 document.querySelectorAll('input[name="method"]').forEach((input) => input.addEventListener("change", showEstimate));
 
 function running(on) {
@@ -99,6 +173,7 @@ function running(on) {
   $("bar").hidden = !on;
   $("sheet").disabled = on;
   $("contract").disabled = on;
+  $("pages").disabled = on;
 }
 
 async function start() {
@@ -106,7 +181,7 @@ async function start() {
   running(true);
   say("Starting…");
   try {
-    job = await call("/api/risk/analyse", { plan_id: plan.plan_id, method: chosen });
+    job = await call("/api/risk/analyse", { plan_id: plan.plan_id, method: chosen, pages: pagesOf() });
     while (job.state === "running") {
       await new Promise((resolve) => setTimeout(resolve, 800));
       job = await call("/api/job?id=" + encodeURIComponent(job.job_id));
@@ -117,7 +192,7 @@ async function start() {
     if (job.state !== "finished") throw new Error(job.error || "The analysis was stopped.");
     results[chosen] = job.result;
     view = chosen;
-    say(METHOD_NAMES[chosen] + ": " + job.result.requests + " requests, about " +
+    say(METHOD_NAMES[chosen] + (job.result.pages ? " on pages " + job.result.pages : "") + ": " + job.result.requests + " requests, about " +
       job.result.tokens.toLocaleString("en-US") + " tokens" +
       (job.result.saved ? ", " + job.result.saved + " answers reused" : "") +
       (job.result.stopped ? ". Stopped early." : "."));
@@ -205,7 +280,8 @@ $("csv").addEventListener("click", () => {
   const csv = "﻿" + results[view].table.map((row) => row.map(cell).join(",")).join("\r\n");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  link.download = "risk-analysis-" + view + ".csv";
+  const range = results[view].pages;
+  link.download = "risk-analysis-" + view + (range ? " (pages " + range.replace(/, /g, "+") + ")" : "") + ".csv";
   link.click();
   URL.revokeObjectURL(link.href);
 });

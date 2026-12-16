@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -14,6 +15,8 @@ from src.contract import review
 from src.contract.clauses import Clause, Hit
 from src.hybrid import plan
 from src.nlp import rules
+
+os.environ["USAGE_LOG"] = "off"  # tests keep no usage record
 
 LIMITS = review.Limits()
 

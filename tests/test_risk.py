@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 import tempfile
 import time
@@ -20,12 +21,14 @@ from src.classify.providers import ProviderError
 from src.classify.runner import Runner
 from src.classify.service import Cache
 from src.contract.clauses import RULE_TOC, build_clauses
-from src.risk import layout, report, review
+from src.risk import layout, pages, report, review
 from src.risk.document import Piece, _cut
 from src.risk.locate import locate
 from src.risk.sheet import SheetError, read_sheet
 from src.risk.shortlist import shortlist
 from webapp import ai, risk
+
+os.environ["USAGE_LOG"] = "off"  # tests keep no usage record
 
 
 class Fake:
@@ -62,6 +65,12 @@ class RiskTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sheet, cls.pieces = sample()
+
+    def setUp(self):
+        # Settings in the developer's own .env must not change what is tested.
+        patch = mock.patch.dict("os.environ", {"RISK_REQUEST_TOKENS": ""})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_sheet_reads_only_the_five_columns_of_visible_sheets(self):
         self.assertEqual([p.category for p in self.sheet.parameters],
@@ -345,6 +354,67 @@ class RiskTests(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual(job["state"], "finished", job["error"])
             self.assertEqual(len(job["result"]["rows"]), len(make_sample.TOPICS))
+
+    def test_a_request_that_fails_whole_is_asked_again_in_smaller_parts(self):
+        class Small(Fake):
+            def complete_json(self, system, user, schema):
+                if len(json.loads(user)["topics"]) > 5:
+                    raise ProviderError("too large")
+                return super().complete_json(system, user, schema)
+
+        sheet, pieces = sample()
+        result = review.analyse("all", sheet.parameters, pieces, Runner([Small()]), Cache())
+        self.assertTrue(all(f["status"] != review.NOT_ANALYSED for f in result["findings"]))
+
+    def test_usage_is_recorded_and_totalled_without_any_text(self):
+        from src import usage
+        with tempfile.TemporaryDirectory() as folder,                 mock.patch.object(usage, "PATH", Path(folder) / "u.jsonl"),                 mock.patch.dict("os.environ", {"USAGE_LOG": ""}):
+            usage.record("groq", "m", "ok", "low", input=100, output=20, thinking=0, total=120)
+            usage.record("groq", "m", "ok", "low", input=50, output=10, thinking=5, total=65)
+            usage.record("groq", "m", "failed:rate", "low")
+            usage.record("groq", "m", "saved", "low")
+            usage.record("groq", "m", "blocked", "low")
+            (row,) = usage.summary(usage.read())
+            self.assertEqual((row["sent"], row["ok"], row["failed"], row["saved"], row["blocked"]),
+                             (3, 2, 1, 1, 1))
+            self.assertEqual((row["input"], row["output"], row["thinking"], row["total"]), (150, 30, 5, 185))
+            self.assertEqual(set(usage.read()[0]), {"time", "provider", "model", "effort", "outcome",
+                                                    "input", "output", "thinking", "total"})
+
+    def test_pages_are_read_as_typed(self):
+        self.assertIsNone(pages.parse("", 5))
+        self.assertEqual(pages.parse("15-36, 40", 66), list(range(15, 37)) + [40])
+        self.assertEqual(pages.parse(" 2 - 3 ,5", 5), [2, 3, 5])
+        for bad in ("0", "3-1", "x", "9", "1-9", "1," + "2," * 200):
+            with self.assertRaises(pages.PageError):
+                pages.parse(bad, 5)
+        self.assertEqual(pages.describe([1, 2, 3, 15, 16, 40]), "1-3, 15-16, 40")
+
+    def test_only_the_chosen_pages_are_estimated_and_analysed(self):
+        upload = lambda name, data: {"name": name, "data": base64.b64encode(data).decode()}
+        with tempfile.TemporaryDirectory() as folder,                 mock.patch.object(ai, "configured_providers", lambda: [Fake()]),                 mock.patch.object(ai, "load_settings") as settings:
+            from src.config import load_settings
+            import dataclasses
+            settings.return_value = dataclasses.replace(load_settings(), output_dir=Path(folder))
+            planned = risk.plan({"sheet": upload("p.xlsx", make_sample.sheet_bytes()),
+                                 "contract": upload("c.pdf", make_sample.contract_bytes())})
+            shown = risk.estimate({"plan_id": planned["plan_id"], "pages": "2"})
+            self.assertEqual(shown["pages"], "2")
+            self.assertLess(shown["clauses"], planned["clauses"])
+            self.assertLess(shown["estimates"]["all"]["tokens"], planned["estimates"]["all"]["tokens"])
+            for bad in ("99", "x", "0"):
+                with self.assertRaises(ai.AiError):
+                    risk.estimate({"plan_id": planned["plan_id"], "pages": bad})
+            job = risk.analyse({"plan_id": planned["plan_id"], "method": "all", "pages": "2"})
+            for _ in range(200):
+                job = ai.job_status(job["job_id"])
+                if job["state"] != "running":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(job["state"], "finished", job["error"])
+            cited = {c["page"] for row in job["result"]["rows"] for c in row["clauses"]}
+            self.assertEqual(cited, {2})
+            self.assertEqual(job["result"]["pages"], "2")
 
 
 if __name__ == "__main__":
